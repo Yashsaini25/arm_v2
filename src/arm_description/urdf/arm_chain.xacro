@@ -1,0 +1,164 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:macro name="arm_chain">
+
+    <link name="world" />
+
+    <joint name="world_joint" type="fixed">
+      <!-- Match existing spawn height and upright CAD orientation in world coordinates. -->
+      <origin xyz="0 0 0.05" rpy="-1.5708 0 0" />
+      <parent link="world" />
+      <child link="base_link" />
+    </joint>
+
+    <link name="base_link">
+      <xacro:cylinder_inertia_y mass="0.250" radius="0.06063" length="0.05600" xyz="0 -0.02800 0" />
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://arm_description/meshes/base_link.STL" />
+        </geometry>
+        <material name="base_color" />
+      </visual>
+      <collision name="base_link_cylinder_collision">
+        <origin xyz="0 -0.02800 0" rpy="1.5707963 0 0" />
+        <geometry>
+          <cylinder radius="0.06063" length="0.05600" />
+        </geometry>
+      </collision>
+    </link>
+
+    <link name="link_1">
+      <xacro:cylinder_inertia_z mass="0.100" radius="0.04975" length="0.06775" xyz="0 0 -0.03388" />
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://arm_description/meshes/link_1.STL" />
+        </geometry>
+        <material name="link_1_color" />
+      </visual>
+      <collision name="link_1_cylinder_collision">
+        <origin xyz="0 0 -0.03388" rpy="0 0 0" />
+        <geometry>
+          <cylinder radius="0.04975" length="0.06775" />
+        </geometry>
+      </collision>
+    </link>
+
+    <joint name="joint_1" type="revolute">
+      <origin xyz="0 -0.056 0" rpy="1.5708 0.41971 -3.1416" />
+      <parent link="base_link" />
+      <child link="link_1" />
+      <axis xyz="0 0 1" />
+      <limit lower="-1.5708" upper="1.5708" effort="10.0" velocity="1.5" />
+      <dynamics damping="0.1" friction="0.0" />
+    </joint>
+
+    <link name="link_2">
+      <xacro:box_inertia mass="0.100" x="0.04200" y="0.16200" z="0.02100" xyz="0 0.05275 -0.00950" />
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://arm_description/meshes/link_2.STL" />
+        </geometry>
+        <material name="orange_link_color" />
+      </visual>
+      <collision name="link_2_box_collision">
+        <origin xyz="0 0.05275 -0.00950" rpy="0 0 0" />
+        <geometry>
+          <box size="0.04200 0.16200 0.02100" />
+        </geometry>
+      </collision>
+    </link>
+
+    <joint name="joint_2" type="revolute">
+      <origin xyz="0.01391 0 -0.04428" rpy="-1.5708 0.35447 0" />
+      <parent link="link_1" />
+      <child link="link_2" />
+      <axis xyz="0 0 1" />
+      <limit lower="-1.0" upper="1.2" effort="10.0" velocity="1.5" />
+      <dynamics damping="0.1" friction="0.0" />
+    </joint>
+
+    <link name="link_3">
+      <xacro:box_inertia mass="0.090" x="0.12000" y="0.03800" z="0.02700" xyz="0.03475 0 0.01250" />
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://arm_description/meshes/link_3.STL" />
+        </geometry>
+        <material name="orange_link_color" />
+      </visual>
+      <collision name="link_3_box_collision">
+        <origin xyz="0.03475 0 0.01250" rpy="0 0 0" />
+        <geometry>
+          <box size="0.12000 0.03800 0.02700" />
+        </geometry>
+      </collision>
+    </link>
+
+    <joint name="joint_3" type="revolute">
+      <origin xyz="0 0.11275 0" rpy="0 0 2.8192" />
+      <parent link="link_2" />
+      <child link="link_3" />
+      <axis xyz="0 0 1" />
+      <limit lower="-1.309" upper="1.309" effort="10.0" velocity="1.5" />
+      <dynamics damping="0.1" friction="0.0" />
+    </joint>
+
+    <link name="link_4">
+      <xacro:box_inertia mass="0.040" x="0.03300" y="0.02800" z="0.04600" xyz="-0.00500 0 0.03614" />
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://arm_description/meshes/link_4.STL" />
+        </geometry>
+        <material name="orange_link_color" />
+      </visual>
+      <collision name="link_4_box_collision">
+        <origin xyz="-0.00500 0 0.03614" rpy="0 0 0" />
+        <geometry>
+          <box size="0.03300 0.02800 0.04600" />
+        </geometry>
+      </collision>
+    </link>
+
+    <joint name="joint_4" type="revolute">
+      <origin xyz="0.083457 0.0053 0.0125" rpy="1.5708 -1.3886 1.5708" />
+      <parent link="link_3" />
+      <child link="link_4" />
+      <axis xyz="0 0 1" />
+      <limit lower="-1.5708" upper="1.5708" effort="3.0" velocity="1.5" />
+      <dynamics damping="0.1" friction="0.0" />
+    </joint>
+
+    <link name="link_5">
+      <xacro:box_inertia mass="0.040" x="0.05330" y="0.07700" z="0.02800" xyz="-0.00270 -0.02450 0" />
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://arm_description/meshes/link_5.STL" />
+        </geometry>
+        <material name="link_5_color" />
+      </visual>
+      <collision name="link_5_box_collision">
+        <origin xyz="-0.00270 -0.02450 0" rpy="0 0 0" />
+        <geometry>
+          <box size="0.05330 0.07700 0.02800" />
+        </geometry>
+      </collision>
+    </link>
+
+    <joint name="joint_5" type="revolute">
+      <origin xyz="-0.005 0 0.041243" rpy="-0.82419 0 1.5708" />
+      <parent link="link_4" />
+      <child link="link_5" />
+      <axis xyz="1 0 0" />
+      <limit lower="-1.5708" upper="1.5708" effort="3.0" velocity="1.5" />
+      <dynamics damping="0.1" friction="0.0" />
+    </joint>
+
+  </xacro:macro>
+
+</robot>

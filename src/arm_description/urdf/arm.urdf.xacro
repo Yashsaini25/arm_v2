@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="robotic_arm_assembly">
+
+  <xacro:include filename="$(find arm_description)/urdf/common_properties.xacro" />
+  <xacro:include filename="$(find arm_description)/urdf/arm_chain.xacro" />
+  <xacro:include filename="$(find arm_description)/urdf/gripper.xacro" />
+
+  <xacro:arm_chain />
+  <xacro:arm_gripper parent="link_5" />
+
+</robot>

@@ -1,0 +1,73 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- Materials matching the original CAD assembly colors -->
+  <material name="base_color">
+    <color rgba="1.0 0.34902 0.34902 1.0" />
+  </material>
+  <material name="link_1_color">
+    <color rgba="0.988235 0.737255 0.517647 1.0" />
+  </material>
+  <material name="orange_link_color">
+    <color rgba="0.909804 0.443137 0.031373 1.0" />
+  </material>
+  <material name="link_5_color">
+    <color rgba="0.705882 0.345098 0.019608 1.0" />
+  </material>
+  <material name="gear_color">
+    <color rgba="0.28 0.29 0.31 1.0" />
+  </material>
+  <material name="finger_color">
+    <color rgba="0.13 0.14 0.17 1.0" />
+  </material>
+  <material name="guide_color">
+    <color rgba="0.85 0.57 0.28 1.0" />
+  </material>
+  <material name="servo_color">
+    <color rgba="0.75 0.43 0.16 1.0" />
+  </material>
+
+  <!-- Positive-definite diagonal inertia macros -->
+  <xacro:macro name="box_inertia" params="mass x y z xyz rpy:='0 0 0'">
+    <inertial>
+      <origin xyz="${xyz}" rpy="${rpy}" />
+      <mass value="${mass}" />
+      <inertia
+        ixx="${mass * (y*y + z*z) / 12.0}"
+        ixy="0.0"
+        ixz="0.0"
+        iyy="${mass * (x*x + z*z) / 12.0}"
+        iyz="0.0"
+        izz="${mass * (x*x + y*y) / 12.0}" />
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="cylinder_inertia_z" params="mass radius length xyz rpy:='0 0 0'">
+    <inertial>
+      <origin xyz="${xyz}" rpy="${rpy}" />
+      <mass value="${mass}" />
+      <inertia
+        ixx="${mass * (3.0*radius*radius + length*length) / 12.0}"
+        ixy="0.0"
+        ixz="0.0"
+        iyy="${mass * (3.0*radius*radius + length*length) / 12.0}"
+        iyz="0.0"
+        izz="${mass * radius*radius / 2.0}" />
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="cylinder_inertia_y" params="mass radius length xyz rpy:='0 0 0'">
+    <inertial>
+      <origin xyz="${xyz}" rpy="${rpy}" />
+      <mass value="${mass}" />
+      <inertia
+        ixx="${mass * (3.0*radius*radius + length*length) / 12.0}"
+        ixy="0.0"
+        ixz="0.0"
+        iyy="${mass * radius*radius / 2.0}"
+        iyz="0.0"
+        izz="${mass * (3.0*radius*radius + length*length) / 12.0}" />
+    </inertial>
+  </xacro:macro>
+
+</robot>

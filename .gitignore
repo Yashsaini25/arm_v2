@@ -1,0 +1,28 @@
+# ROS 2 / colcon build artifacts
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# macOS / OS
+.DS_Store
+._.DS_Store
+Thumbs.db
+
+# Secrets, keys, and local environment files
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*id_rsa*
+*id_ed25519*
+*credentials*
+*secrets*

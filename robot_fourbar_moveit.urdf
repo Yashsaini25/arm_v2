@@ -1,0 +1,414 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="robotic_arm_assembly">
+  <link name="world" />
+  <joint name="world_joint" type="fixed">
+    <!-- Match the existing Gazebo model spawn height in world coordinates. -->
+    <origin xyz="0 0 0.05" rpy="-1.5708 0 0" />
+    <parent link="world" />
+    <child link="base_link" />
+  </joint>
+  <link name="base_link">
+    <inertial>
+      <origin xyz="0.00019615 1.7043E-08 0.02221" rpy="0 0 0" />
+      <mass value="0.70436" />
+      <inertia ixx="0.00093941" ixy="2.7877E-10" ixz="2.9706E-05" iyy="0.0010076" iyz="4.4145E-11" izz="0.0015234" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/base_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="1 0.34902 0.34902 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/base_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="link_1">
+    <inertial>
+      <origin xyz="0.00472774454533826 0.00725296116974193 -0.018638307214305" rpy="0 0 0" />
+      <mass value="0.52912432805484" />
+      <inertia ixx="0.000351752164891107" ixy="-1.12604189512358E-05" ixz="6.78367673577608E-05" iyy="0.000483664400092211" iyz="4.45228073102795E-05" izz="0.00043792904719906" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/link_1.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.988235294117647 0.737254901960784 0.517647058823529 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/link_1.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="joint_1" type="revolute">
+    <origin xyz="0 -0.056 0" rpy="1.5708 0.41971 -3.1416" />
+    <parent link="base_link" />
+    <child link="link_1" />
+    <axis xyz="0 0 1" />
+    <limit lower="-1.5708" upper="1.5708" effort="1.0" velocity="0.5" />
+    <dynamics damping="0.1" friction="0.0" />
+  </joint>
+  <link name="link_2">
+    <inertial>
+      <origin xyz="-1.2553085094319E-07 0.0528653709871565 -0.00692972841918116" rpy="0 0 0" />
+      <mass value="0.47645056422212" />
+      <inertia ixx="0.000772548643053617" ixy="-5.08872690365979E-09" ixz="1.74875280835119E-10" iyy="6.97134148633548E-05" iyz="-1.7617068626657E-07" izz="0.000809002049080666" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/link_2.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.909803921568627 0.443137254901961 0.0313725490196078 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/link_2.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="joint_2" type="revolute">
+    <origin xyz="0.01391 0 -0.04428" rpy="-1.5708 0.35447 0" />
+    <parent link="link_1" />
+    <child link="link_2" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.3491" upper="0.7854" effort="10.0" velocity="0.5" />
+    <dynamics damping="0.1" friction="0.0" />
+  </joint>
+  <link name="link_3">
+    <inertial>
+      <origin xyz="0.0446918752418923 -2.83156229627102E-05 0.0126807580405414" rpy="0 0 0" />
+      <mass value="0.379293672133408" />
+      <inertia ixx="6.96161852391358E-05" ixy="5.28440427945452E-07" ixz="2.74747263043146E-06" iyy="0.000423085110747299" iyz="-2.00013575497569E-09" izz="0.000448781460984662" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/link_3.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.909803921568627 0.443137254901961 0.0313725490196078 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/link_3.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="joint_3" type="revolute">
+    <origin xyz="0 0.11275 0" rpy="0 0 2.8192" />
+    <parent link="link_2" />
+    <child link="link_3" />
+    <axis xyz="0 0 1" />
+    <limit lower="-1.309" upper="1.309" effort="1.0" velocity="0.5" />
+    <dynamics damping="0.1" friction="0.0" />
+  </joint>
+  <link name="link_4">
+    <inertial>
+      <origin xyz="-0.00504660445955438 -0.00544829661286414 0.0308797583807635" rpy="0 0 0" />
+      <mass value="0.118093171069112" />
+      <inertia ixx="2.8031612175875E-05" ixy="3.00839439308971E-08" ixz="-8.47013126418212E-08" iyy="3.59151519734671E-05" iyz="4.24808044837291E-06" izz="1.83536090176757E-05" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/link_4.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.909803921568627 0.443137254901961 0.0313725490196078 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/link_4.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="joint_4" type="revolute">
+    <origin xyz="0.083457 0.0053 0.0125" rpy="1.5708 -1.3886 1.5708" />
+    <parent link="link_3" />
+    <child link="link_4" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.7854" upper="0.7854" effort="1.0" velocity="0.5" />
+    <dynamics damping="0.1" friction="0.0" />
+  </joint>
+  <link name="link_5">
+    <inertial>
+      <origin xyz="-0.0100558919153506 -0.0258347648947029 0.00657975413424483" rpy="0 0 0" />
+      <mass value="0.125259830375836" />
+      <inertia ixx="5.41973865820609E-05" ixy="1.4754727654945E-05" ixz="-3.11111993768977E-06" iyy="2.84672568077564E-05" iyz="9.88108481765756E-06" izz="7.11876536246889E-05" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/link_5.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.705882352941176 0.345098039215686 0.0196078431372549 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/link_5.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="joint_5" type="revolute">
+    <origin xyz="-0.005 0 0.041243" rpy="-0.82419 0 1.5708" />
+    <parent link="link_4" />
+    <child link="link_5" />
+    <axis xyz="1 0 0" />
+    <limit lower="-1.5708" upper="1.5708" effort="1.0" velocity="0.5" />
+    <dynamics damping="0.1" friction="0.0" />
+  </joint>
+  <link name="gear_1">
+    <inertial>
+      <origin xyz="0.004996132 -0.001893486 0.019499999" rpy="0 0 0" />
+      <mass value="0.019055" />
+      <inertia ixx="0.000000808" ixy="0.000000508" ixz="0" iyy="0.000002579" iyz="0" izz="0.000003336" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/gear_1.stl" />
+      </geometry>
+      <material name="gear_1_color">
+        <color rgba="0.28 0.29 0.31 1" />
+      </material>
+    </visual>
+    <collision name="gear_1_mesh_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/gear_1.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="finger_1">
+    <inertial>
+      <origin xyz="-0.00705977 -0.025150803 0.01325" rpy="0 0 0" />
+      <mass value="0.03531" />
+      <inertia ixx="0.000010957" ixy="-0.000002018" ixz="0" iyy="0.000000935" iyz="0" izz="0.000011467" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/finger_1.stl" />
+      </geometry>
+      <material name="finger_1_color">
+        <color rgba="0.13 0.14 0.17 1" />
+      </material>
+    </visual>
+  
+    <collision name="finger_1_box_collision">
+      <origin xyz="-0.00527654 -0.02715206 0.01325" rpy="0 0 0" />
+      <geometry>
+        <box size="0.02055 0.06430 0.00850" />
+      </geometry>
+    </collision>
+
+    
+  </link>
+  <link name="guide_right">
+    <inertial>
+      <origin xyz="0.014901829 -0.004267611 0.013249999" rpy="0 0 0" />
+      <mass value="0.004" />
+      <inertia ixx="0.000000212" ixy="0.000000132" ixz="0" iyy="0.000000634" iyz="0" izz="0.000000523" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/guide_right.stl" />
+      </geometry>
+      <material name="guide_right_color">
+        <color rgba="0.85 0.57 0.28 1" />
+      </material>
+    </visual>
+    <collision name="guide_right_mesh_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/guide_right.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="gripper_joint_1" type="revolute">
+    <origin xyz="0.002548312 -0.03800273 0" rpy="0 0 0" />
+    <parent link="link_5" />
+    <child link="gear_1" />
+    <axis xyz="0 0 1" />
+    <limit lower="-1.2" upper="0" effort="2.0" velocity="2.0" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <joint name="gripper_joint_4" type="revolute">
+    <origin xyz="0.0296 -0.00833 0" rpy="0 0 0" />
+    <parent link="gear_1" />
+    <child link="finger_1" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.01" upper="1.4" effort="2.0" velocity="2.0" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <joint name="gripper_guide_right_joint" type="revolute">
+    <origin xyz="-0.006351688 -0.05800273 0" rpy="0 0 0" />
+    <parent link="link_5" />
+    <child link="guide_right" />
+    <axis xyz="0 0 1" />
+    <limit lower="-1.4" upper="0" effort="2.0" velocity="2.0" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <link name="gear_2">
+    <inertial>
+      <origin xyz="-0.004546343 -0.00249861 0.019499999" rpy="0 0 0" />
+      <mass value="0.019613" />
+      <inertia ixx="0.000000989" ixy="-0.000000742" ixz="0" iyy="0.000002422" iyz="0" izz="0.000003359" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/gear_2.stl" />
+      </geometry>
+      <material name="gear_2_color">
+        <color rgba="0.28 0.29 0.31 1" />
+      </material>
+    </visual>
+    <collision name="gear_2_mesh_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/gear_2.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="finger_2">
+    <inertial>
+      <origin xyz="0.006142362 -0.025389985 0.01325" rpy="0 0 0" />
+      <mass value="0.03531" />
+      <inertia ixx="0.000011091" ixy="0.000001647" ixz="0" iyy="0.000000801" iyz="0" izz="0.000011467" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/finger_2.stl" />
+      </geometry>
+      <material name="finger_2_color">
+        <color rgba="0.13 0.14 0.17 1" />
+      </material>
+    </visual>
+  
+    <collision name="finger_2_box_collision">
+      <origin xyz="0.00435377 -0.02741030 0.01325" rpy="0 0 0" />
+      <geometry>
+        <box size="0.01870 0.06482 0.00850" />
+      </geometry>
+    </collision>
+
+    
+  </link>
+  <link name="guide_left">
+    <inertial>
+      <origin xyz="-0.014094155 -0.006443758 0.013249999" rpy="0 0 0" />
+      <mass value="0.004" />
+      <inertia ixx="0.00000026" ixy="-0.000000188" ixz="0" iyy="0.000000586" iyz="0" izz="0.000000523" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/guide_left.stl" />
+      </geometry>
+      <material name="guide_left_color">
+        <color rgba="0.85 0.57 0.28 1" />
+      </material>
+    </visual>
+    <collision name="guide_left_mesh_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/guide_left.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="gripper_joint_2" type="revolute">
+    <origin xyz="-0.024351688 -0.03800273 0" rpy="0 0 0" />
+    <parent link="link_5" />
+    <child link="gear_2" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.01" upper="1.2" effort="2.0" velocity="2.0" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <joint name="gripper_joint_3" type="revolute">
+    <origin xyz="-0.02815 -0.01238 0" rpy="0 0 0" />
+    <parent link="gear_2" />
+    <child link="finger_2" />
+    <axis xyz="0 0 1" />
+    <limit lower="-1.4" upper="0" effort="2.0" velocity="2.0" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <joint name="gripper_guide_left_joint" type="revolute">
+    <origin xyz="-0.016351688 -0.05800273 0" rpy="0 0 0" />
+    <parent link="link_5" />
+    <child link="guide_left" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.01" upper="1.4" effort="2.0" velocity="2.0" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <link name="gripper_servo_fixed">
+    <inertial>
+      <origin xyz="0.007158307 -0.038000001 -0.006254894" rpy="0 0 0" />
+      <mass value="0.013" />
+      <inertia ixx="0.00000084" ixy="0" ixz="0.000000074" iyy="0.000001308" iyz="0" izz="0.000000792" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/gripper_servo_fixed.stl" />
+      </geometry>
+      <material name="gripper_servo_fixed_color">
+        <color rgba="0.75 0.43 0.16 1" />
+      </material>
+    </visual>
+    <collision name="gripper_servo_fixed_mesh_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://six_dof_robot_description/meshes/gripper_servo_fixed.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="gripper_servo_mount" type="fixed">
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <parent link="link_5" />
+    <child link="gripper_servo_fixed" />
+  </joint>
+  <!-- Approximate open-gripper midpoint; a planning frame with no geometry.
+       The frame stays fixed as the fingers move, so this calibration applies
+       to the open-gripper pre-grasp configuration only. -->
+  <link name="grasp_midpoint" />
+  <joint name="grasp_midpoint_joint" type="fixed">
+    <origin xyz="-0.010638 -0.075639 0.013250" rpy="0 0 0" />
+    <parent link="link_5" />
+    <child link="grasp_midpoint" />
+  </joint>
+  <!-- Provisional 20 mm cube contact station from finger collision boxes and
+       four-bar geometry at openness 0.267565. This is a fixed nominal tool
+       reference, not the instantaneous fingertip position while closing.
+       Physical contact calibration and grasp validation are still required. -->
+  <link name="grasp_contact" />
+  <joint name="grasp_contact_joint" type="fixed">
+    <origin xyz="-0.009400889555118164 -0.12084581491708515 0.01325" rpy="0 0 0" />
+    <parent link="link_5" />
+    <child link="grasp_contact" />
+  </joint>
+</robot>

@@ -1,0 +1,185 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:macro name="arm_gripper" params="parent:=link_5">
+
+    <!-- Gears and guides omit collision geometry so gear teeth never trigger false self-collisions. -->
+    <link name="gear_1">
+      <xacro:box_inertia mass="0.015" x="0.04828" y="0.02753" z="0.00400" xyz="0.00951 -0.00086 0.01950" />
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://arm_description/meshes/gear_1.stl" />
+        </geometry>
+        <material name="gear_color" />
+      </visual>
+    </link>
+
+    <link name="finger_1">
+      <xacro:box_inertia mass="0.020" x="0.02055" y="0.06430" z="0.00850" xyz="-0.00527654 -0.02715206 0.01325" />
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://arm_description/meshes/finger_1.stl" />
+        </geometry>
+        <material name="finger_color" />
+      </visual>
+      <collision name="finger_1_box_collision">
+        <origin xyz="-0.00527654 -0.02715206 0.01325" rpy="0 0 0" />
+        <geometry>
+          <box size="0.02055 0.06430 0.00850" />
+        </geometry>
+      </collision>
+    </link>
+
+    <link name="guide_right">
+      <xacro:box_inertia mass="0.010" x="0.03780" y="0.01654" z="0.01650" xyz="0.01490 -0.00427 0.01325" />
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://arm_description/meshes/guide_right.stl" />
+        </geometry>
+        <material name="guide_color" />
+      </visual>
+    </link>
+
+    <!-- Master 1-DOF gripper actuation joint -->
+    <joint name="gripper_joint_1" type="revolute">
+      <origin xyz="0.002548312 -0.03800273 0" rpy="0 0 0" />
+      <parent link="${parent}" />
+      <child link="gear_1" />
+      <axis xyz="0 0 1" />
+      <limit lower="-1.2" upper="0.0" effort="3.0" velocity="1.5" />
+      <dynamics damping="0.02" friction="0.0" />
+    </joint>
+
+    <joint name="gripper_joint_4" type="revolute">
+      <origin xyz="0.0296 -0.00833 0" rpy="0 0 0" />
+      <parent link="gear_1" />
+      <child link="finger_1" />
+      <axis xyz="0 0 1" />
+      <limit lower="-0.01" upper="1.4" effort="3.0" velocity="1.5" />
+      <dynamics damping="0.02" friction="0.0" />
+      <mimic joint="gripper_joint_1" multiplier="-1" offset="0" />
+    </joint>
+
+    <joint name="gripper_guide_right_joint" type="revolute">
+      <origin xyz="-0.006351688 -0.05800273 0" rpy="0 0 0" />
+      <parent link="${parent}" />
+      <child link="guide_right" />
+      <axis xyz="0 0 1" />
+      <limit lower="-1.4" upper="0.0" effort="3.0" velocity="1.5" />
+      <dynamics damping="0.02" friction="0.0" />
+      <mimic joint="gripper_joint_1" multiplier="1" offset="0" />
+    </joint>
+
+    <link name="gear_2">
+      <xacro:box_inertia mass="0.015" x="0.04677" y="0.03014" z="0.00400" xyz="-0.00881 -0.00133 0.01950" />
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://arm_description/meshes/gear_2.stl" />
+        </geometry>
+        <material name="gear_color" />
+      </visual>
+    </link>
+
+    <link name="finger_2">
+      <xacro:box_inertia mass="0.020" x="0.01870" y="0.06482" z="0.00850" xyz="0.00435377 -0.02741030 0.01325" />
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://arm_description/meshes/finger_2.stl" />
+        </geometry>
+        <material name="finger_color" />
+      </visual>
+      <collision name="finger_2_box_collision">
+        <origin xyz="0.00435377 -0.02741030 0.01325" rpy="0 0 0" />
+        <geometry>
+          <box size="0.01870 0.06482 0.00850" />
+        </geometry>
+      </collision>
+    </link>
+
+    <link name="guide_left">
+      <xacro:box_inertia mass="0.010" x="0.03619" y="0.02089" z="0.01650" xyz="-0.01409 -0.00644 0.01325" />
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://arm_description/meshes/guide_left.stl" />
+        </geometry>
+        <material name="guide_color" />
+      </visual>
+    </link>
+
+    <joint name="gripper_joint_2" type="revolute">
+      <origin xyz="-0.024351688 -0.03800273 0" rpy="0 0 0" />
+      <parent link="${parent}" />
+      <child link="gear_2" />
+      <axis xyz="0 0 1" />
+      <limit lower="-0.01" upper="1.2" effort="3.0" velocity="1.5" />
+      <dynamics damping="0.02" friction="0.0" />
+      <mimic joint="gripper_joint_1" multiplier="-1" offset="0" />
+    </joint>
+
+    <joint name="gripper_joint_3" type="revolute">
+      <origin xyz="-0.02815 -0.01238 0" rpy="0 0 0" />
+      <parent link="gear_2" />
+      <child link="finger_2" />
+      <axis xyz="0 0 1" />
+      <limit lower="-1.4" upper="0.0" effort="3.0" velocity="1.5" />
+      <dynamics damping="0.02" friction="0.0" />
+      <mimic joint="gripper_joint_1" multiplier="1" offset="0" />
+    </joint>
+
+    <joint name="gripper_guide_left_joint" type="revolute">
+      <origin xyz="-0.016351688 -0.05800273 0" rpy="0 0 0" />
+      <parent link="${parent}" />
+      <child link="guide_left" />
+      <axis xyz="0 0 1" />
+      <limit lower="-0.01" upper="1.4" effort="3.0" velocity="1.5" />
+      <dynamics damping="0.02" friction="0.0" />
+      <mimic joint="gripper_joint_1" multiplier="-1" offset="0" />
+    </joint>
+
+    <link name="gripper_servo_fixed">
+      <xacro:box_inertia mass="0.015" x="0.03620" y="0.01240" z="0.02990" xyz="0.00585 -0.03800 -0.00385" />
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://arm_description/meshes/gripper_servo_fixed.stl" />
+        </geometry>
+        <material name="servo_color" />
+      </visual>
+      <collision name="gripper_servo_fixed_box_collision">
+        <origin xyz="0.00585 -0.03800 -0.00385" rpy="0 0 0" />
+        <geometry>
+          <box size="0.03620 0.01240 0.02990" />
+        </geometry>
+      </collision>
+    </link>
+
+    <joint name="gripper_servo_mount" type="fixed">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <parent link="${parent}" />
+      <child link="gripper_servo_fixed" />
+    </joint>
+
+    <!-- Fixed tool reference frames on link_5 -->
+    <link name="grasp_midpoint" />
+    <joint name="grasp_midpoint_joint" type="fixed">
+      <origin xyz="-0.010638 -0.075639 0.013250" rpy="0 0 0" />
+      <parent link="${parent}" />
+      <child link="grasp_midpoint" />
+    </joint>
+
+    <link name="grasp_contact" />
+    <joint name="grasp_contact_joint" type="fixed">
+      <origin xyz="-0.009400889555118164 -0.12084581491708515 0.01325" rpy="0 0 0" />
+      <parent link="${parent}" />
+      <child link="grasp_contact" />
+    </joint>
+
+  </xacro:macro>
+
+</robot>
