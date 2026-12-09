@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<robot name="robotic_arm_assembly">
+
+  <group name="arm">
+    <chain base_link="base_link" tip_link="grasp_contact" />
+  </group>
+
+  <group name="gripper">
+    <joint name="gripper_joint_1" />
+  </group>
+
+  <group_state name="home" group="arm">
+    <joint name="joint_1" value="0.0" />
+    <joint name="joint_2" value="0.0" />
+    <joint name="joint_3" value="0.0" />
+    <joint name="joint_4" value="0.0" />
+    <joint name="joint_5" value="0.0" />
+  </group_state>
+
+  <group_state name="ready" group="arm">
+    <joint name="joint_1" value="0.42" />
+    <joint name="joint_2" value="-0.30" />
+    <joint name="joint_3" value="-0.40" />
+    <joint name="joint_4" value="0.0" />
+    <joint name="joint_5" value="0.0" />
+  </group_state>
+
+  <group_state name="open" group="gripper">
+    <joint name="gripper_joint_1" value="-1.1" />
+  </group_state>
+
+  <group_state name="closed" group="gripper">
+    <joint name="gripper_joint_1" value="-0.15" />
+  </group_state>
+
+  <end_effector name="hand" parent_link="grasp_contact" group="gripper" parent_group="arm" />
+
+  <!-- Adjacent kinematic chain pairs -->
+  <disable_collisions link1="world" link2="base_link" reason="Adjacent" />
+  <disable_collisions link1="base_link" link2="link_1" reason="Adjacent" />
+  <disable_collisions link1="link_1" link2="link_2" reason="Adjacent" />
+  <disable_collisions link1="link_2" link2="link_3" reason="Adjacent" />
+  <disable_collisions link1="link_3" link2="link_4" reason="Adjacent" />
+  <disable_collisions link1="link_4" link2="link_5" reason="Adjacent" />
+  <disable_collisions link1="link_4" link2="gripper_servo_fixed" reason="Adjacent" />
+
+  <!-- Gripper pivot assembly & adjacent pairs -->
+  <disable_collisions link1="link_5" link2="gripper_servo_fixed" reason="Adjacent" />
+  <disable_collisions link1="link_5" link2="gear_1" reason="Adjacent" />
+  <disable_collisions link1="link_5" link2="gear_2" reason="Adjacent" />
+  <disable_collisions link1="link_5" link2="guide_left" reason="Adjacent" />
+  <disable_collisions link1="link_5" link2="guide_right" reason="Adjacent" />
+  <disable_collisions link1="link_5" link2="finger_1" reason="PivotOverlap" />
+  <disable_collisions link1="link_5" link2="finger_2" reason="PivotOverlap" />
+
+  <disable_collisions link1="gripper_servo_fixed" link2="gear_1" reason="PivotAssembly" />
+  <disable_collisions link1="gripper_servo_fixed" link2="gear_2" reason="PivotAssembly" />
+  <disable_collisions link1="gripper_servo_fixed" link2="guide_left" reason="PivotAssembly" />
+  <disable_collisions link1="gripper_servo_fixed" link2="guide_right" reason="PivotAssembly" />
+  <disable_collisions link1="gripper_servo_fixed" link2="finger_1" reason="PivotOverlap" />
+  <disable_collisions link1="gripper_servo_fixed" link2="finger_2" reason="PivotOverlap" />
+
+  <disable_collisions link1="gear_1" link2="finger_1" reason="Adjacent" />
+  <disable_collisions link1="gear_1" link2="gear_2" reason="PivotAssembly" />
+  <disable_collisions link1="gear_1" link2="guide_right" reason="PivotAssembly" />
+  <disable_collisions link1="gear_1" link2="guide_left" reason="PivotAssembly" />
+  <disable_collisions link1="gear_1" link2="finger_2" reason="PivotAssembly" />
+
+  <disable_collisions link1="gear_2" link2="finger_2" reason="Adjacent" />
+  <disable_collisions link1="gear_2" link2="guide_left" reason="PivotAssembly" />
+  <disable_collisions link1="gear_2" link2="guide_right" reason="PivotAssembly" />
+  <disable_collisions link1="gear_2" link2="finger_1" reason="PivotAssembly" />
+
+  <disable_collisions link1="guide_right" link2="finger_1" reason="PivotAssembly" />
+  <disable_collisions link1="guide_right" link2="finger_2" reason="PivotAssembly" />
+  <disable_collisions link1="guide_right" link2="guide_left" reason="PivotAssembly" />
+
+  <disable_collisions link1="guide_left" link2="finger_1" reason="PivotAssembly" />
+  <disable_collisions link1="guide_left" link2="finger_2" reason="PivotAssembly" />
+
+</robot>
