@@ -17,21 +17,26 @@ Detected on `yash@yash-QEMU-Virtual-Machine` (`192.168.64.5`):
 - **OS**: Ubuntu 26.04.1 LTS (Resolute Raccoon)
 - **ROS 2 Distro**: `lyrical` (`ROS_DISTRO=lyrical`)
 - **MoveIt 2**: `2.15.2` (`ros-lyrical-moveit` `2.15.2-1resolute`)
+- **IK Plugin**: `pick_ik/PickIkPlugin` (`ros-lyrical-pick-ik` `1.1.3-1resolute`, `arm64`)
 - **Gazebo**: Modern Gazebo (`gz sim` **10.5.0** via `ros-lyrical-gz-sim-vendor` `0.4.6`, `ros-lyrical-ros-gz` `3.0.10`, `ros-lyrical-gz-ros2-control` `3.0.9`; Gazebo Classic is not installed)
 - **Workspace**: `~/arm_v2_ws` (remote: `git@github.com:Yashsaini25/arm_v2.git`, branch: `main`)
 
 ## Architecture Decisions (Current)
-- **Description Package**: `src/arm_description` (`ament_cmake`) with modular Xacro (`urdf/arm.urdf.xacro` -> `common_properties.xacro`, `arm_chain.xacro`, `gripper.xacro`).
-- **Collision Model**: Tight STL-measured `<cylinder>` (`base_link`, `link_1`) and `<box>` (`link_2`–`link_5`, `gripper_servo_fixed`) primitives; original `<box>` collisions retained on `finger_1`/`finger_2`; collision geometry removed from `gear_1`, `gear_2`, `guide_right`, `guide_left` to prevent gear-tooth self-collisions.
+- **Description Package**: `src/arm_description` (`ament_cmake`) with modular Xacro (`urdf/arm.urdf.xacro` -> `common_properties.xacro`, `arm_chain.xacro`, `gripper.xacro`, `ros2_control.xacro`).
+- **Swappable Hardware Mode**: `hardware_mode` Xacro arg (`mock` | `gz` | `esp32`) defaults to `mock` (`mock_components/GenericSystem`), with `gz` (`gz_ros2_control/GazeboSimSystem`) and `esp32` blocks ready for Milestones 3 & 4.
+- **Collision Model**: Tight STL-measured `<cylinder>` (`base_link`, `link_1`) and `<box>` (`link_2`–`link_5`, `gripper_servo_fixed`) primitives; original `<box>` collisions retained on `finger_1`/`finger_2`; collision geometry removed from `gear_1`, `gear_2`, `guide_right`, `guide_left`.
 - **Inertial Model**: Realistic PLA + servo masses totaling `0.475 kg` moving arm (`base_link=0.250 kg` fixed) with positive-definite diagonal inertias.
-- **Gripper Kinematics**: 1-DOF actuation via `gripper_joint_1` (`[-1.2, 0.0]` rad) with `<mimic>` tags on the 5 follower joints.
-- **Tool Frames**: Fixed `grasp_midpoint` and `grasp_contact` frames on `link_5`.
+- **Gripper Kinematics**: 1-DOF actuation via `gripper_joint_1` (`[-1.2, 0.0]` rad) with `<mimic>` tags in both URDF and `ros2_control.xacro` (`mimic` + `multiplier` params) on the 5 follower joints.
+- **MoveIt 2 Config (`src/arm_moveit_config`)**:
+  - `arm` group (`base_link` -> `grasp_contact`), `gripper` group (`gripper_joint_1`), `hand` end effector.
+  - `pick_ik/PickIkPlugin` (`mode: global`, `position_scale: 1.0`, `rotation_scale: 0.25`, `stop_optimization_on_valid_solution: false`, `memetic_max_generations: 15`) tuned for 5-DOF + smooth Pilz `LIN` paths.
+  - Dual planning pipelines: `ompl` (`RRTConnectkConfigDefault`) + `pilz_industrial_motion_planner` (`PTP` / `LIN`) with `pilz_cartesian_limits.yaml` (`max_trans_vel: 0.05`, `max_trans_acc: 0.05`, `max_rot_vel: 0.25`) matched to `joint_limits.yaml` (`1.2 rad/s`, `1.5 rad/s^2`, `0.30` scaling).
 
 ## Milestone Tracker
 | Milestone | Scope | Status |
 | :--- | :--- | :--- |
-| **Milestone 1** | `arm_description` modular Xacro, primitive collisions, 1-DOF mimic gripper, RViz verification | **DONE** (automated build & `check_urdf` verified; RViz visual inspection pending user GUI check) |
-| **Milestone 2** | MoveIt 2 5-DOF configuration (`arm_moveit_config`, SRDF, IK, OMPL, ACM) | **PENDING** |
+| **Milestone 1** | `arm_description` modular Xacro, primitive collisions, 1-DOF mimic gripper, RViz verification | **DONE** |
+| **Milestone 2** | MoveIt 2 5-DOF configuration (`arm_moveit_config`, SRDF, `pick_ik`, OMPL + Pilz, `ros2_control`) | **DONE** (5/5 OMPL & 5/5 Pilz `LIN` verified headless; interactive RViz marker test ready for GUI) |
 | **Milestone 3** | Gazebo (`gz sim 10.5.0`) staged pick-and-place simulation & `ros2_control` | **PENDING** |
 | **Milestone 4** | ESP32 hardware bridge & joint-to-servo calibration | **PENDING** |
 | **Milestone 5** | Overhead camera homography & colored cylinder pose detection | **PENDING** |

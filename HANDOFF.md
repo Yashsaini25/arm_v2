@@ -1,43 +1,42 @@
 # Session Handoff (`arm_v2_ws`)
 
 ## Last Updated
-2026-12-10 01:20 IST
+2026-12-10 01:45 IST
 
 ## Current Milestone
-**Milestone 1 (`arm_description`) — DONE** (automated build & URDF validation complete; ready for visual RViz stop check and Milestone 2 MoveIt 2 setup).
+**Milestone 2 (`arm_moveit_config` + `ros2_control`) — DONE** (headless MoveIt 2 + `ros2_control` + 5-point OMPL & Pilz `LIN` tests passed 5/5; ready for optional interactive RViz check and Milestone 3 Gazebo integration).
 
 ## Last Commit
-`8d5f682` — `feat(arm_description): add modular Milestone 1 URDF/Xacro package` (followed by `docs:` commit adding `PROJECT_STATUS.md`, `HANDOFF.md`, `AGENTS.md`, and `.agents/skills/checkpoint/SKILL.md` on branch `main`).
+`057d3f1` — `feat(moveit): add Milestone 2 arm_moveit_config and swappable ros2_control` (followed by `docs:` update to `PROJECT_STATUS.md` and `HANDOFF.md` on `main`).
 
 ## Files Changed
-- `.gitignore` — ROS 2 (`build/`, `install/`, `log/`), Python, macOS, and `.env`/key exclusions
-- `PROJECT_STATUS.md` — Project goal, hardware specs, detected VM environment (`Ubuntu 26.04.1 LTS`, `ROS 2 lyrical`, `MoveIt 2.15.2`, `gz sim 10.5.0`), and Milestone 1–6 tracker
-- `HANDOFF.md` — Session handoff state
-- `AGENTS.md` — Always-on session start, scope guardrail, git verification gate, and `PASTE TO MENTOR` summary rules
-- `.agents/skills/checkpoint/SKILL.md` — Reusable `/checkpoint` skill
-- `src/arm_description/` — `CMakeLists.txt`, `package.xml`, 17 copied STL/stl meshes, `urdf/{arm.urdf.xacro,arm_chain.xacro,gripper.xacro,common_properties.xacro}`, `launch/display.launch.py`, `rviz/view_arm.rviz`
+- `src/arm_description/urdf/ros2_control.xacro` — Swappable `hardware_mode` (`mock`, `gz`, `esp32`) with `mock_components/GenericSystem` and 5 mimic joint parameter blocks
+- `src/arm_description/urdf/arm.urdf.xacro` — Added `hardware_mode:=mock` arg and included `ros2_control.xacro`
+- `src/arm_moveit_config/` — `CMakeLists.txt`, `package.xml`, `launch/demo.launch.py`, `config/{arm.srdf,kinematics.yaml,ompl_planning.yaml,pilz_industrial_motion_planner_planning.yaml,pilz_cartesian_limits.yaml,joint_limits.yaml,ros2_controllers.yaml,moveit_controllers.yaml,moveit.rviz}`
+- `PROJECT_STATUS.md` — Updated Milestone 2 status, `pick_ik`, and MoveIt 2 architecture notes
+- `HANDOFF.md` — Updated to Milestone 2 verified state
 
 ## Verified Behavior
-- `colcon build --packages-select arm_description` succeeded cleanly in `0.22s` (zero warnings/errors).
-- `check_urdf <(xacro .../arm.urdf.xacro)` parsed `robotic_arm_assembly` cleanly (`world -> base_link -> link_1..5 -> gripper + grasp_midpoint + grasp_contact`).
-- Programmatic URDF audit confirmed:
-  - All 13 visual mesh paths resolve with exact `.STL`/`.stl` filename casing.
-  - Primitive collisions verified: `<cylinder>` on `base_link` and `link_1`; `<box>` on `link_2`–`link_5`, `gripper_servo_fixed`, `finger_1`, `finger_2`; zero `<collision>` tags on `gear_1`, `gear_2`, `guide_right`, `guide_left`.
-  - Moving arm mass = `0.4750 kg` (`base_link = 0.250 kg` fixed), all inertias positive-definite diagonal.
-  - Joint limits & efforts verified (`joint_1..3` = `10.0 N·m`, `joint_4..5` + gripper = `3.0 N·m`, `velocity = 1.5 rad/s`; `joint_2` `[-1.0, 1.2]`, `joint_4` `[-1.5708, 1.5708]`).
-  - 1-DOF gripper actuation via `gripper_joint_1` (`[-1.2, 0.0]`) with `<mimic>` tags on the 5 follower joints.
-- `ros2 launch --show-args arm_description display.launch.py` resolved launch arguments cleanly.
-- `.gitignore` excludes `build/`, `install/`, `log/` from `git status`.
+- Installed `ros-lyrical-pick-ik` (`1.1.3-1resolute.20261126.065333`, `arm64`).
+- `colcon build --packages-select arm_description arm_moveit_config` succeeded (`0.23s` + `1.49s`, then `0.10s` after config tuning; zero errors/warnings).
+- `check_urdf <(xacro .../arm.urdf.xacro hardware_mode:=mock)` parsed `robotic_arm_assembly` cleanly.
+- Headless `ros2 launch arm_moveit_config demo.launch.py use_rviz:=false`:
+  - `ros2 control list_controllers`: `arm_controller`, `gripper_controller`, and `joint_state_broadcaster` all `active`.
+  - `ros2 action list`: `/move_action`, `/execute_trajectory`, `/sequence_move_group`, `/arm_controller/follow_joint_trajectory`, `/gripper_controller/follow_joint_trajectory` active.
+  - 5-point planning test (`/move_action`, `plan_only=True`) across 5 reachable `(x, y, z)` poses in front of the base:
+    - **OMPL (`RRTConnectkConfigDefault`)**: **5/5** (`code=1`)
+    - **Pilz (`LIN`)**: **5/5** (`code=1`)
 
 ## Known Issues / Blockers
-- Interactive RViz2 GUI (`ros2 launch arm_description display.launch.py`) has not yet been visually inspected in the VM desktop session to fine-tune physical joint stop angles (`joint_1`–`joint_5`).
-- Note: VM runs modern Gazebo (`gz sim 10.5.0` + `ros_gz 3.0.10`), not Gazebo Classic — Milestone 3 should target `ros_gz_sim` + `gz_ros2_control`.
+- Interactive MoveIt RViz2 GUI (`ros2 launch arm_moveit_config demo.launch.py`) has not yet been manually clicked through in the VM desktop session.
+- `ros2_control_node` logs minor 100 Hz loop overrun warnings (`~11–33 ms`) inside QEMU VM when CPU-loaded during planning; non-blocking in `mock` mode.
+- Note on `pick_ik` + `Pilz LIN`: `stop_optimization_on_valid_solution: false` (`memetic_max_generations: 15`) and conservative `pilz_cartesian_limits.yaml` (`0.05 m/s`, `0.05 m/s^2`) are required so seeded consecutive IK samples along a Cartesian `LIN` path do not introduce finite-difference acceleration spikes exceeding the `1.5 rad/s^2` servo limit.
 
 ## Exact Next Step
-1. In the Ubuntu VM desktop terminal, visually verify the model and joint stops in RViz2:
+1. (Optional) Visually test interactive planning & execution in the VM desktop:
    ```bash
    source /opt/ros/lyrical/setup.bash
    source ~/arm_v2_ws/install/setup.bash
-   ros2 launch arm_description display.launch.py
+   ros2 launch arm_moveit_config demo.launch.py
    ```
-2. Run `/checkpoint` to log any RViz physical stop adjustments, then begin **Milestone 2** (`arm_moveit_config` for the 5-DOF arm + 1-DOF gripper on MoveIt 2 `2.15.2`).
+2. Proceed to **Milestone 3**: Gazebo (`gz sim 10.5.0`) simulation package (`gz_ros2_control/GazeboSimSystem`, table + colored cylinders + sorting bins, staged pick-and-place validation).
