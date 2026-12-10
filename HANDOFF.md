@@ -1,42 +1,49 @@
 # Session Handoff (`arm_v2_ws`)
 
 ## Last Updated
-2026-12-10 01:45 IST
+2026-12-10 09:20 IST
 
 ## Current Milestone
-**Milestone 2 (`arm_moveit_config` + `ros2_control`) — DONE** (headless MoveIt 2 + `ros2_control` + 5-point OMPL & Pilz `LIN` tests passed 5/5; ready for optional interactive RViz check and Milestone 3 Gazebo integration).
+**Milestone 3 (`arm_pick_place` Gazebo Sim 10.5.0 Pick-and-Place) — DONE** (3-round x 3-cylinder headless Gazebo sorting test passed **9/9 = 100%** across all 6 motion stages and physical bin placement).
 
 ## Last Commit
-`057d3f1` — `feat(moveit): add Milestone 2 arm_moveit_config and swappable ros2_control` (followed by `docs:` update to `PROJECT_STATUS.md` and `HANDOFF.md` on `main`).
+`a155806` — `feat(sim): add Milestone 3 Gazebo pick-and-place simulation` (followed by `docs:` update to `PROJECT_STATUS.md` and `HANDOFF.md` on `main`).
 
 ## Files Changed
-- `src/arm_description/urdf/ros2_control.xacro` — Swappable `hardware_mode` (`mock`, `gz`, `esp32`) with `mock_components/GenericSystem` and 5 mimic joint parameter blocks
-- `src/arm_description/urdf/arm.urdf.xacro` — Added `hardware_mode:=mock` arg and included `ros2_control.xacro`
-- `src/arm_moveit_config/` — `CMakeLists.txt`, `package.xml`, `launch/demo.launch.py`, `config/{arm.srdf,kinematics.yaml,ompl_planning.yaml,pilz_industrial_motion_planner_planning.yaml,pilz_cartesian_limits.yaml,joint_limits.yaml,ros2_controllers.yaml,moveit_controllers.yaml,moveit.rviz}`
-- `PROJECT_STATUS.md` — Updated Milestone 2 status, `pick_ik`, and MoveIt 2 architecture notes
-- `HANDOFF.md` — Updated to Milestone 2 verified state
+- `src/arm_description/package.xml` — Added `<gazebo_ros gazebo_model_path="${prefix}/.." />` export
+- `src/arm_description/urdf/gripper.xacro` — Added `<mu1>1.5</mu1><mu2>1.5</mu2>` Gazebo surface friction on `finger_1` & `finger_2`
+- `src/arm_description/urdf/ros2_control.xacro` — Enabled `gz_ros2_control/GazeboSimSystem` + `GazeboSimROS2ControlPlugin` (`gz_ros2_control-system`) and set spawn `initial_value` to top-down `ready` pose
+- `src/arm_moveit_config/config/arm.srdf` — Updated `ready` state (`[0.42, -0.30, 0.40, -1.20, 0.40]`) and 4-bar gripper states (`open: -0.05`, `closed: -0.80`)
+- `src/arm_moveit_config/config/kinematics.yaml` — Tuned `pick_ik/PickIkPlugin` (`position_threshold: 0.004`, `orientation_threshold: 0.30`, `kinematics_solver_timeout: 0.3`)
+- `src/arm_moveit_config/config/joint_limits.yaml` — Set `max_acceleration: 6.0` and `default_acceleration_scaling_factor: 0.25` for smooth Pilz `LIN` execution
+- `src/arm_pick_place/` — Added `CMakeLists.txt`, `package.xml`, `worlds/pick_place_world.sdf`, `launch/sim_moveit.launch.py`, and `scripts/pick_and_place_node.py`
+- `PROJECT_STATUS.md` — Marked Milestone 3 **DONE** and recorded `dartsim` + workspace layout
+- `HANDOFF.md` — Updated to Milestone 3 verified state
 
 ## Verified Behavior
-- Installed `ros-lyrical-pick-ik` (`1.1.3-1resolute.20261126.065333`, `arm64`).
-- `colcon build --packages-select arm_description arm_moveit_config` succeeded (`0.23s` + `1.49s`, then `0.10s` after config tuning; zero errors/warnings).
-- `check_urdf <(xacro .../arm.urdf.xacro hardware_mode:=mock)` parsed `robotic_arm_assembly` cleanly.
-- Headless `ros2 launch arm_moveit_config demo.launch.py use_rviz:=false`:
-  - `ros2 control list_controllers`: `arm_controller`, `gripper_controller`, and `joint_state_broadcaster` all `active`.
-  - `ros2 action list`: `/move_action`, `/execute_trajectory`, `/sequence_move_group`, `/arm_controller/follow_joint_trajectory`, `/gripper_controller/follow_joint_trajectory` active.
-  - 5-point planning test (`/move_action`, `plan_only=True`) across 5 reachable `(x, y, z)` poses in front of the base:
-    - **OMPL (`RRTConnectkConfigDefault`)**: **5/5** (`code=1`)
-    - **Pilz (`LIN`)**: **5/5** (`code=1`)
+- `grep -rn "robot_ws" src/` returned 0 matches (clean `/opt/ros/lyrical` underlay only).
+- `colcon build --packages-select arm_description arm_moveit_config arm_pick_place` succeeded cleanly (`0.36s`).
+- Headless Gazebo test (`ROS_DOMAIN_ID=46`, `GZ_PARTITION=arm_v2_run9`, `ros2 launch arm_pick_place sim_moveit.launch.py headless:=true use_rviz:=false`):
+  - `ros2 control list_controllers`: `joint_state_broadcaster`, `arm_controller`, `gripper_controller` all `active`.
+  - 3-round x 3-cylinder sorting run (`red` -> `green` -> `blue`, reset via `/world/pick_place_world/set_pose` between rounds):
+    - Per-stage rates: `pre_grasp: 9/9`, `approach: 9/9`, `grasp: 9/9`, `lift: 9/9`, `transit: 9/9`, `place: 9/9` (**9/9 = 100%**).
+    - Physical Gazebo pose verification (`phys_in_bin`): **9/9 (100%)** landed upright inside matching bins:
+      - Round 1: `red (0.0744, 0.1616, 0.0450)`, `green (-0.0287, 0.1735, 0.0450)`, `blue (0.1251, -0.1231, 0.0475)`
+      - Round 2: `red (0.0740, 0.1613, 0.0450)`, `green (-0.0284, 0.1743, 0.0450)`, `blue (0.1154, -0.1372, 0.0450)`
+      - Round 3: `red (0.0745, 0.1612, 0.0450)`, `green (-0.0285, 0.1736, 0.0450)`, `blue (0.1147, -0.1369, 0.0450)`
 
 ## Known Issues / Blockers
-- Interactive MoveIt RViz2 GUI (`ros2 launch arm_moveit_config demo.launch.py`) has not yet been manually clicked through in the VM desktop session.
-- `ros2_control_node` logs minor 100 Hz loop overrun warnings (`~11–33 ms`) inside QEMU VM when CPU-loaded during planning; non-blocking in `mock` mode.
-- Note on `pick_ik` + `Pilz LIN`: `stop_optimization_on_valid_solution: false` (`memetic_max_generations: 15`) and conservative `pilz_cartesian_limits.yaml` (`0.05 m/s`, `0.05 m/s^2`) are required so seeded consecutive IK samples along a Cartesian `LIN` path do not introduce finite-difference acceleration spikes exceeding the `1.5 rad/s^2` servo limit.
+- Interactive GUI run (`ros2 launch arm_pick_place sim_moveit.launch.py`) has not been visually launched on the VM desktop yet (headless `-s -r` verified).
+- Leftover `demo.launch.py` / `display.launch.py` processes in user's VM terminal (PIDs `92017`, `224753` on `ROS_DOMAIN_ID=0`) were left untouched.
+- Ensure sufficient radial cylinder spacing (`>= 7.5 cm`) on the pickup table so adjacent cylinders stay clear of `finger_2` during `Pilz LIN` vertical approach.
 
 ## Exact Next Step
-1. (Optional) Visually test interactive planning & execution in the VM desktop:
+1. (Optional) Watch the live 3D simulation in the VM desktop:
    ```bash
-   source /opt/ros/lyrical/setup.bash
-   source ~/arm_v2_ws/install/setup.bash
-   ros2 launch arm_moveit_config demo.launch.py
+   source /opt/ros/lyrical/setup.bash && source ~/arm_v2_ws/install/setup.bash
+   ros2 launch arm_pick_place sim_moveit.launch.py
+   # in a second terminal:
+   source /opt/ros/lyrical/setup.bash && source ~/arm_v2_ws/install/setup.bash
+   ros2 run arm_pick_place pick_and_place_node.py --ros-args -p use_sim_time:=true
    ```
-2. Proceed to **Milestone 3**: Gazebo (`gz sim 10.5.0`) simulation package (`gz_ros2_control/GazeboSimSystem`, table + colored cylinders + sorting bins, staged pick-and-place validation).
+2. Proceed to **Milestone 4**: ESP32 hardware bridge (`hardware_mode:=esp32`) & joint-to-servo calibration.

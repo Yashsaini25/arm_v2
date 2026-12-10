@@ -23,21 +23,25 @@ Detected on `yash@yash-QEMU-Virtual-Machine` (`192.168.64.5`):
 
 ## Architecture Decisions (Current)
 - **Description Package**: `src/arm_description` (`ament_cmake`) with modular Xacro (`urdf/arm.urdf.xacro` -> `common_properties.xacro`, `arm_chain.xacro`, `gripper.xacro`, `ros2_control.xacro`).
-- **Swappable Hardware Mode**: `hardware_mode` Xacro arg (`mock` | `gz` | `esp32`) defaults to `mock` (`mock_components/GenericSystem`), with `gz` (`gz_ros2_control/GazeboSimSystem`) and `esp32` blocks ready for Milestones 3 & 4.
+- **Swappable Hardware Mode**: `hardware_mode` Xacro arg (`mock` | `gz` | `esp32`) defaults to `mock` (`mock_components/GenericSystem`), with `gz` (`gz_ros2_control/GazeboSimSystem` + `gz_ros2_control-system` plugin + `mu1=mu2=1.5` on `finger_1`/`finger_2`) active for Milestone 3 and `esp32` placeholder ready for Milestone 4.
 - **Collision Model**: Tight STL-measured `<cylinder>` (`base_link`, `link_1`) and `<box>` (`link_2`–`link_5`, `gripper_servo_fixed`) primitives; original `<box>` collisions retained on `finger_1`/`finger_2`; collision geometry removed from `gear_1`, `gear_2`, `guide_right`, `guide_left`.
 - **Inertial Model**: Realistic PLA + servo masses totaling `0.475 kg` moving arm (`base_link=0.250 kg` fixed) with positive-definite diagonal inertias.
 - **Gripper Kinematics**: 1-DOF actuation via `gripper_joint_1` (`[-1.2, 0.0]` rad) with `<mimic>` tags in both URDF and `ros2_control.xacro` (`mimic` + `multiplier` params) on the 5 follower joints.
 - **MoveIt 2 Config (`src/arm_moveit_config`)**:
-  - `arm` group (`base_link` -> `grasp_contact`), `gripper` group (`gripper_joint_1`), `hand` end effector.
-  - `pick_ik/PickIkPlugin` (`mode: global`, `position_scale: 1.0`, `rotation_scale: 0.25`, `stop_optimization_on_valid_solution: false`, `memetic_max_generations: 15`) tuned for 5-DOF + smooth Pilz `LIN` paths.
-  - Dual planning pipelines: `ompl` (`RRTConnectkConfigDefault`) + `pilz_industrial_motion_planner` (`PTP` / `LIN`) with `pilz_cartesian_limits.yaml` (`max_trans_vel: 0.05`, `max_trans_acc: 0.05`, `max_rot_vel: 0.25`) matched to `joint_limits.yaml` (`1.2 rad/s`, `1.5 rad/s^2`, `0.30` scaling).
+  - `arm` group (`base_link` -> `grasp_contact`), `gripper` group (`gripper_joint_1`), `hand` end effector (`ready`: `[0.42, -0.30, 0.40, -1.20, 0.40]`; gripper `open: -0.05` [`~54 mm` gap], `closed: -0.80` [`~23 mm` gap]).
+  - `pick_ik/PickIkPlugin` (`mode: global`, `position_scale: 1.0`, `rotation_scale: 0.25`, `position_threshold: 0.004`, `orientation_threshold: 0.30`, `gd_step_size: 0.001`, `memetic_gd_max_time: 0.03`, `stop_optimization_on_valid_solution: true`, `kinematics_solver_timeout: 0.3`).
+  - Dual planning pipelines: `ompl` (`RRTConnectkConfigDefault`) + `pilz_industrial_motion_planner` (`PTP` / `LIN`) with `pilz_cartesian_limits.yaml` (`max_trans_vel: 0.05`, `max_trans_acc: 0.05`, `max_rot_vel: 0.25`) and `joint_limits.yaml` (`max_velocity: 1.2`, `max_acceleration: 6.0`, scaling `0.30`/`0.25`).
+- **Gazebo Pick-and-Place (`src/arm_pick_place`)**:
+  - `gz sim 10.5.0` with `dartsim` (`gz-physics-dartsim-plugin`, `1 ms` step) and `gz_ros2_control` software mimic actuation + physical friction gripping (`mu=1.5` on fingers and `0.030 kg` cylinders; `bullet-featherstone` rejected due to cylinder instability on spawn).
+  - Table (`0.09 x 0.180 x 0.06 m` at `(0.162, 0.0, 0.030)`), cylinders (`red (0.155, 0.075, 0.090)`, `green (0.170, 0.000, 0.090)`, `blue (0.155, -0.075, 0.090)`), bins (`red (0.080, 0.155)`, `green (-0.020, 0.175)`, `blue (0.108, -0.142)`).
+  - 6-stage state machine (`pick_and_place_node.py`) supporting built-in targets or `/detected_objects` JSON topic (ready for Milestone 5).
 
 ## Milestone Tracker
 | Milestone | Scope | Status |
 | :--- | :--- | :--- |
 | **Milestone 1** | `arm_description` modular Xacro, primitive collisions, 1-DOF mimic gripper, RViz verification | **DONE** |
 | **Milestone 2** | MoveIt 2 5-DOF configuration (`arm_moveit_config`, SRDF, `pick_ik`, OMPL + Pilz, `ros2_control`) | **DONE** (5/5 OMPL & 5/5 Pilz `LIN` verified headless; interactive RViz marker test ready for GUI) |
-| **Milestone 3** | Gazebo (`gz sim 10.5.0`) staged pick-and-place simulation & `ros2_control` | **PENDING** |
+| **Milestone 3** | Gazebo (`gz sim 10.5.0`) staged pick-and-place simulation & `ros2_control` | **DONE** (9/9 cycles across 3 full rounds verified physically in matching bins) |
 | **Milestone 4** | ESP32 hardware bridge & joint-to-servo calibration | **PENDING** |
 | **Milestone 5** | Overhead camera homography & colored cylinder pose detection | **PENDING** |
 | **Milestone 6** | Full end-to-end integration (Camera → MoveIt 2 → ESP32/Gazebo sorting) | **PENDING** |
