@@ -29,7 +29,7 @@
       <joint name="joint_1">
         <command_interface name="position" />
         <state_interface name="position">
-          <param name="initial_value">0.0</param>
+          <param name="initial_value">0.42</param>
         </state_interface>
         <state_interface name="velocity" />
       </joint>
@@ -37,7 +37,7 @@
       <joint name="joint_2">
         <command_interface name="position" />
         <state_interface name="position">
-          <param name="initial_value">0.0</param>
+          <param name="initial_value">-0.30</param>
         </state_interface>
         <state_interface name="velocity" />
       </joint>
@@ -45,7 +45,7 @@
       <joint name="joint_3">
         <command_interface name="position" />
         <state_interface name="position">
-          <param name="initial_value">0.0</param>
+          <param name="initial_value">0.40</param>
         </state_interface>
         <state_interface name="velocity" />
       </joint>
@@ -53,7 +53,7 @@
       <joint name="joint_4">
         <command_interface name="position" />
         <state_interface name="position">
-          <param name="initial_value">0.0</param>
+          <param name="initial_value">-1.20</param>
         </state_interface>
         <state_interface name="velocity" />
       </joint>
@@ -61,7 +61,7 @@
       <joint name="joint_5">
         <command_interface name="position" />
         <state_interface name="position">
-          <param name="initial_value">0.0</param>
+          <param name="initial_value">0.40</param>
         </state_interface>
         <state_interface name="velocity" />
       </joint>
@@ -70,7 +70,7 @@
       <joint name="gripper_joint_1">
         <command_interface name="position" />
         <state_interface name="position">
-          <param name="initial_value">0.0</param>
+          <param name="initial_value">-0.05</param>
         </state_interface>
         <state_interface name="velocity" />
       </joint>
@@ -117,6 +117,14 @@
       </joint>
 
     </ros2_control>
+
+    <xacro:if value="${hardware_mode == 'gz'}">
+      <gazebo>
+        <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+          <parameters>$(find arm_moveit_config)/config/ros2_controllers.yaml</parameters>
+        </plugin>
+      </gazebo>
+    </xacro:if>
 
   </xacro:macro>
 

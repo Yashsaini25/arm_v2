@@ -3,7 +3,7 @@
 <package format="3">
   <name>arm_description</name>
   <version>0.1.0</version>
-  <description>Modular URDF/Xacro description for the 5-DOF + 1-DOF gripper robotic arm.</description>
+  <description>Modular URDF/Xacro description for the 5-DOF + 1-gripper robotic arm.</description>
   <maintainer email="yash@todo.todo">yash</maintainer>
   <license>Apache-2.0</license>
 
@@ -17,5 +17,6 @@
 
   <export>
     <build_type>ament_cmake</build_type>
+    <gazebo_ros gazebo_model_path="${prefix}/.." />
   </export>
 </package>

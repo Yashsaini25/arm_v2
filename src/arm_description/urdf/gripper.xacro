@@ -180,6 +180,16 @@
       <child link="grasp_contact" />
     </joint>
 
+    <gazebo reference="finger_1">
+      <mu1>1.5</mu1>
+      <mu2>1.5</mu2>
+    </gazebo>
+
+    <gazebo reference="finger_2">
+      <mu1>1.5</mu1>
+      <mu2>1.5</mu2>
+    </gazebo>
+
   </xacro:macro>
 
 </robot>
