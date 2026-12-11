@@ -65,15 +65,15 @@
       </link>
     </model>
 
-    <!-- Static Pickup Table (top surface z = 0.060 m, 0.10 x 0.16 x 0.06 m) -->
-    <model name="pickup_table">
+    <!-- Flat Workcell Baseplate (0.55 x 0.48 x 0.010 m, top surface z = 0.010 m) -->
+    <model name="workcell_baseplate">
       <static>true</static>
-      <pose>0.162 0.0 0.030 0 0 0</pose>
+      <pose>0.095 0.0 0.005 0 0 0</pose>
       <link name="link">
         <collision name="collision">
           <geometry>
             <box>
-              <size>0.09 0.180 0.06</size>
+              <size>0.55 0.48 0.010</size>
             </box>
           </geometry>
           <surface>
@@ -85,15 +85,35 @@
             </friction>
           </surface>
         </collision>
-        <visual name="visual">
+        <visual name="baseplate_body">
           <geometry>
             <box>
-              <size>0.09 0.180 0.06</size>
+              <size>0.55 0.48 0.010</size>
             </box>
           </geometry>
           <material>
-            <ambient>0.55 0.42 0.28 1</ambient>
-            <diffuse>0.65 0.50 0.35 1</diffuse>
+            <ambient>0.32 0.36 0.40 1</ambient>
+            <diffuse>0.38 0.42 0.46 1</diffuse>
+          </material>
+        </visual>
+        <visual name="workcell_mat_top">
+          <pose>0 0 0.0052 0 0 0</pose>
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>0.55 0.48</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>1.0 1.0 1.0 1</ambient>
+            <diffuse>1.0 1.0 1.0 1</diffuse>
+            <pbr>
+              <metal>
+                <albedo_map>package://arm_pick_place/materials/textures/workcell_mat.png</albedo_map>
+                <roughness>0.85</roughness>
+                <metalness>0.0</metalness>
+              </metal>
+            </pbr>
           </material>
         </visual>
       </link>
@@ -101,7 +121,7 @@
 
     <!-- Red Cylinder (m=0.03 kg, d=26 mm, h=60 mm) -->
     <model name="cylinder_red">
-      <pose>0.155 0.075 0.090 0 0 0</pose>
+      <pose>0.142 0.082 0.040 0 0 0</pose>
       <link name="link">
         <inertial>
           <mass>0.030</mass>
@@ -152,7 +172,7 @@
 
     <!-- Green Cylinder -->
     <model name="cylinder_green">
-      <pose>0.170 0.000 0.090 0 0 0</pose>
+      <pose>0.165 0.000 0.040 0 0 0</pose>
       <link name="link">
         <inertial>
           <mass>0.030</mass>
@@ -203,7 +223,7 @@
 
     <!-- Blue Cylinder -->
     <model name="cylinder_blue">
-      <pose>0.155 -0.075 0.090 0 0 0</pose>
+      <pose>0.155 -0.062 0.040 0 0 0</pose>
       <link name="link">
         <inertial>
           <mass>0.030</mass>
@@ -255,7 +275,7 @@
     <!-- Red Bin (center 0.088, +0.148) -->
     <model name="bin_red">
       <static>true</static>
-      <pose>0.080 0.155 0.0 0 0 0</pose>
+      <pose>0.102 -0.148 0.010 0 0 0</pose>
       <link name="link">
         <collision name="floor"><pose>0 0 0.0075 0 0 0</pose><geometry><box><size>0.09 0.09 0.015</size></box></geometry></collision>
         <visual name="floor_v"><pose>0 0 0.0075 0 0 0</pose><geometry><box><size>0.09 0.09 0.015</size></box></geometry><material><ambient>0.7 0.15 0.15 1</ambient><diffuse>0.8 0.2 0.2 1</diffuse></material></visual>
@@ -273,7 +293,7 @@
     <!-- Green Bin (center -0.014, +0.170) -->
     <model name="bin_green">
       <static>true</static>
-      <pose>-0.020 0.175 0.0 0 0 0</pose>
+      <pose>0.040 0.172 0.010 0 0 0</pose>
       <link name="link">
         <collision name="floor"><pose>0 0 0.0075 0 0 0</pose><geometry><box><size>0.09 0.09 0.015</size></box></geometry></collision>
         <visual name="floor_v"><pose>0 0 0.0075 0 0 0</pose><geometry><box><size>0.09 0.09 0.015</size></box></geometry><material><ambient>0.15 0.65 0.2 1</ambient><diffuse>0.2 0.75 0.25 1</diffuse></material></visual>
@@ -291,7 +311,7 @@
     <!-- Blue Bin (center 0.115, -0.130) -->
     <model name="bin_blue">
       <static>true</static>
-      <pose>0.108 -0.142 0.0 0 0 0</pose>
+      <pose>-0.064 0.167 0.010 0 0 0</pose>
       <link name="link">
         <collision name="floor"><pose>0 0 0.0075 0 0 0</pose><geometry><box><size>0.09 0.09 0.015</size></box></geometry></collision>
         <visual name="floor_v"><pose>0 0 0.0075 0 0 0</pose><geometry><box><size>0.09 0.09 0.015</size></box></geometry><material><ambient>0.15 0.25 0.75 1</ambient><diffuse>0.2 0.35 0.85 1</diffuse></material></visual>

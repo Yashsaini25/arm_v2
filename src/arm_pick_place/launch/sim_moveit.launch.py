@@ -53,6 +53,7 @@ def _launch_setup(context, *args, **kwargs):
             [
                 os.environ.get("GZ_SIM_RESOURCE_PATH", ""),
                 os.path.dirname(arm_desc_share),
+                os.path.dirname(pick_place_share),
                 pick_place_share,
             ],
         )
