@@ -1,49 +1,46 @@
 # Session Handoff (`arm_v2_ws`)
 
 ## Last Updated
-2026-12-10 09:20 IST
+2026-12-11 10:36 IST
 
 ## Current Milestone
-**Milestone 3 (`arm_pick_place` Gazebo Sim 10.5.0 Pick-and-Place) — DONE** (3-round x 3-cylinder headless Gazebo sorting test passed **9/9 = 100%** across all 6 motion stages and physical bin placement).
+**Milestone 3 + Phase 1 Demo Upgrades & Benchmark Suite — DONE** (`fast` profile achieves **4.51x** wall speedup at **1.000 RTF**, **15/15 (100%)** randomized sorting with **`7.63 ± 0.69 mm`** bin placement error, and publication-ready CSV/PNG plots saved under `reports/phase1/`).
 
 ## Last Commit
-`a155806` — `feat(sim): add Milestone 3 Gazebo pick-and-place simulation` (followed by `docs:` update to `PROJECT_STATUS.md` and `HANDOFF.md` on `main`).
+`22dfb41` — `feat(bench): add Phase 1 fast speed profile, random/interactive demos, and benchmark suite` (followed by `docs:` update to `PROJECT_STATUS.md` and `HANDOFF.md` on `main`).
 
 ## Files Changed
-- `src/arm_description/package.xml` — Added `<gazebo_ros gazebo_model_path="${prefix}/.." />` export
-- `src/arm_description/urdf/gripper.xacro` — Added `<mu1>1.5</mu1><mu2>1.5</mu2>` Gazebo surface friction on `finger_1` & `finger_2`
-- `src/arm_description/urdf/ros2_control.xacro` — Enabled `gz_ros2_control/GazeboSimSystem` + `GazeboSimROS2ControlPlugin` (`gz_ros2_control-system`) and set spawn `initial_value` to top-down `ready` pose
-- `src/arm_moveit_config/config/arm.srdf` — Updated `ready` state (`[0.42, -0.30, 0.40, -1.20, 0.40]`) and 4-bar gripper states (`open: -0.05`, `closed: -0.80`)
-- `src/arm_moveit_config/config/kinematics.yaml` — Tuned `pick_ik/PickIkPlugin` (`position_threshold: 0.004`, `orientation_threshold: 0.30`, `kinematics_solver_timeout: 0.3`)
-- `src/arm_moveit_config/config/joint_limits.yaml` — Set `max_acceleration: 6.0` and `default_acceleration_scaling_factor: 0.25` for smooth Pilz `LIN` execution
-- `src/arm_pick_place/` — Added `CMakeLists.txt`, `package.xml`, `worlds/pick_place_world.sdf`, `launch/sim_moveit.launch.py`, and `scripts/pick_and_place_node.py`
-- `PROJECT_STATUS.md` — Marked Milestone 3 **DONE** and recorded `dartsim` + workspace layout
-- `HANDOFF.md` — Updated to Milestone 3 verified state
+- `src/arm_moveit_config/config/joint_limits_fast.yaml` & `pilz_cartesian_limits_fast.yaml` — Fast simulation speed limits (`0.85/0.70` scaling, `0.18 m/s`, `0.30 m/s^2`, `0.80 rad/s`), preserving Milestone 3 `safe` defaults untouched
+- `src/arm_pick_place/launch/sim_moveit.launch.py` — Added `speed_profile` (`fast` default | `safe`) and `world_file` launch arguments
+- `src/arm_pick_place/worlds/pick_place_world.sdf` & `benchmark_grid_world.sdf` — Verified `<max_step_size>0.002</max_step_size>` (`1.000 RTF`, 3/3 stable physical grip) and dedicated `0.14 x 0.24 m` flat pedestal for 25-point grid margins
+- `src/arm_pick_place/scripts/pick_and_place_node.py` — Added `speed_profile` (`fast`/`safe`), stage timing telemetry, `/world/pick_place_world/set_pose` teleportation, `--mode standard|random|interactive`, and `evaluate_grid_point()`
+- `src/arm_pick_place/scripts/phase1_benchmark.py` & `CMakeLists.txt` — Automated 25-point reachability grid + 5-round (15-pick) random stress test + 3 `300 DPI` matplotlib PNG plots (`--plots-only` supported)
+- `reports/phase1/` — `grid_reachability.csv`, `random_stress_trials.csv`, `stage_timings.csv`, `phase1_metrics_summary.md`, `workspace_reachability_heatmap.png`, `stage_timing_breakdown.png`, `placement_accuracy_plot.png`
 
 ## Verified Behavior
-- `grep -rn "robot_ws" src/` returned 0 matches (clean `/opt/ros/lyrical` underlay only).
-- `colcon build --packages-select arm_description arm_moveit_config arm_pick_place` succeeded cleanly (`0.36s`).
-- Headless Gazebo test (`ROS_DOMAIN_ID=46`, `GZ_PARTITION=arm_v2_run9`, `ros2 launch arm_pick_place sim_moveit.launch.py headless:=true use_rviz:=false`):
-  - `ros2 control list_controllers`: `joint_state_broadcaster`, `arm_controller`, `gripper_controller` all `active`.
-  - 3-round x 3-cylinder sorting run (`red` -> `green` -> `blue`, reset via `/world/pick_place_world/set_pose` between rounds):
-    - Per-stage rates: `pre_grasp: 9/9`, `approach: 9/9`, `grasp: 9/9`, `lift: 9/9`, `transit: 9/9`, `place: 9/9` (**9/9 = 100%**).
-    - Physical Gazebo pose verification (`phys_in_bin`): **9/9 (100%)** landed upright inside matching bins:
-      - Round 1: `red (0.0744, 0.1616, 0.0450)`, `green (-0.0287, 0.1735, 0.0450)`, `blue (0.1251, -0.1231, 0.0475)`
-      - Round 2: `red (0.0740, 0.1613, 0.0450)`, `green (-0.0284, 0.1743, 0.0450)`, `blue (0.1154, -0.1372, 0.0450)`
-      - Round 3: `red (0.0745, 0.1612, 0.0450)`, `green (-0.0285, 0.1736, 0.0450)`, `blue (0.1147, -0.1369, 0.0450)`
+- `grep -rn "robot_ws" src/` -> 0 matches; `colcon build --packages-select arm_description arm_moveit_config arm_pick_place` passed cleanly (`0.66s` / `0.20s`).
+- **Speed A/B (Standard 3-Cylinder Sort)**:
+  - `safe (0.001 s)`: **3/3**, `147.46s` wall / `143.57s` sim (`0.974` RTF)
+  - `fast (0.001 s)`: **3/3**, `34.64s` wall / `33.15s` sim (`0.957` RTF, `4.26x` speedup)
+  - `fast (0.002 s)`: **3/3**, `32.72s` wall / `32.71s` sim (`1.000` RTF, **`4.51x` wall speedup**)
+- **Experiment A (25-Point Workspace Grid, `x in [0.110..0.210]`, `y in [-0.100..+0.100]`)**:
+  - `4/25` (`16.0%`) physical `SUCCESS`, `4/25` IK-reachable (`OUT_OF_REACH=21`, `PLAN_FAIL=0`, `GRIP_OR_EXEC_FAIL=0`), empirically isolating the 5-DOF fixed-pitch top-down grasp annulus **`r in [0.165, 0.183] m`**. Demo table subset: `2/9` (`22.2%`).
+- **Experiment B (5 Randomized Rounds = 15 Picks, `fast` `0.002 s`)**:
+  - **15/15 (`100.0%`)** physical sorting accuracy across all 6 stages.
+  - Mean pick cycle: **`11.55s/pick`** (`34.65s` round mean); planning + IK `< 0.13s/pick` total (`1.1%` of cycle).
+  - Placement error vs. bin center: Mean **`7.63 ± 0.69 mm`** (min `6.56 mm`, max `9.12 mm`; bin inner cavity radius `37.0 mm`).
+- **CLI `--mode random` Smoke Check**: `3/3` physical bin placement in `32.74s` wall / `32.58s` sim.
 
 ## Known Issues / Blockers
-- Interactive GUI run (`ros2 launch arm_pick_place sim_moveit.launch.py`) has not been visually launched on the VM desktop yet (headless `-s -r` verified).
-- Leftover `demo.launch.py` / `display.launch.py` processes in user's VM terminal (PIDs `92017`, `224753` on `ROS_DOMAIN_ID=0`) were left untouched.
-- Ensure sufficient radial cylinder spacing (`>= 7.5 cm`) on the pickup table so adjacent cylinders stay clear of `finger_2` during `Pilz LIN` vertical approach.
+- Because the arm has 5 DOFs with a fixed top-down wrist orientation for vertical cylinder picking, top-down grasp + pre-grasp IK is kinematically restricted to the radial annulus **`r in [0.165, 0.183] m`**. All `--mode random` sampling and Milestone 5 camera placement targets must stay within this arc (`|y| <= 0.080 m`, `r in [0.167, 0.179] m`).
 
 ## Exact Next Step
-1. (Optional) Watch the live 3D simulation in the VM desktop:
+1. Try the fast live interactive demo on the VM desktop:
    ```bash
    source /opt/ros/lyrical/setup.bash && source ~/arm_v2_ws/install/setup.bash
    ros2 launch arm_pick_place sim_moveit.launch.py
-   # in a second terminal:
+   # Terminal 2:
    source /opt/ros/lyrical/setup.bash && source ~/arm_v2_ws/install/setup.bash
-   ros2 run arm_pick_place pick_and_place_node.py --ros-args -p use_sim_time:=true
+   ros2 run arm_pick_place pick_and_place_node.py --mode interactive --ros-args -p use_sim_time:=true
    ```
-2. Proceed to **Milestone 4**: ESP32 hardware bridge (`hardware_mode:=esp32`) & joint-to-servo calibration.
+2. Proceed to **Milestone 4**: ESP32 hardware bridge (`hardware_mode:=esp32`, using `speed_profile:=safe`) & servo angle calibration.
