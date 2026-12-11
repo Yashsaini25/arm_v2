@@ -1,41 +1,35 @@
 # Session Handoff (`arm_v2_ws`)
 
 ## Last Updated
-2026-12-11 21:15 IST
+2026-12-11 22:25 IST
 
 ## Current Milestone
-**Milestone 3 + Phase 1 Demo Upgrades & Benchmark Suite — DONE** (`fast` profile achieves **4.51x** wall speedup at **1.000 RTF**, **15/15 (100%)** randomized sorting with **`7.63 ± 0.69 mm`** bin placement error, and publication-ready CSV/PNG plots saved under `reports/phase1/`).
+**Milestone 3 + Phase 1 Option 1 (Unified Flat Gridded Workcell & Expanded Reachability) — DONE** (robot base, cylinders, and outer-wing bins seated flush on `z = 0.010 m` gridded mat; pickup area expanded **4.32×** (`29.5 -> 127.6 cm²`); **4.62×** speedup (`31.95s` vs `147.46s`); **15/15 = 100%** randomized stress sorting).
 
 ## Last Commit
-`22dfb41` + Phase 1 polish (`--mode interactive` clearance/range guard + overlaid `workspace_reachability_heatmap.png` & `phase1_metrics_summary.md`).
+`ac962bb` — `feat(sim): upgrade Phase 1 to Option 1 unified flush flat workcell mat` (followed by `docs:` update).
 
 ## Files Changed
-- `src/arm_moveit_config/config/joint_limits_fast.yaml` & `pilz_cartesian_limits_fast.yaml` — Fast simulation speed limits (`0.85/0.70` scaling, `0.18 m/s`, `0.30 m/s^2`, `0.80 rad/s`), preserving Milestone 3 `safe` defaults untouched
-- `src/arm_pick_place/launch/sim_moveit.launch.py` — Added `speed_profile` (`fast` default | `safe`) and `world_file` launch arguments
-- `src/arm_pick_place/worlds/pick_place_world.sdf` & `benchmark_grid_world.sdf` — Verified `<max_step_size>0.002</max_step_size>` (`1.000 RTF`, 3/3 stable physical grip) and dedicated `0.14 x 0.24 m` flat pedestal for 25-point grid margins
-- `src/arm_pick_place/scripts/pick_and_place_node.py` — Added `speed_profile` (`fast`/`safe`), stage timing telemetry, `/world/pick_place_world/set_pose` teleportation, `--mode standard|random|interactive`, and `evaluate_grid_point()`
-- `src/arm_pick_place/scripts/phase1_benchmark.py` & `CMakeLists.txt` — Automated 25-point reachability grid + 5-round (15-pick) random stress test + 3 `300 DPI` matplotlib PNG plots (`--plots-only` supported)
-- `reports/phase1/` — `grid_reachability.csv`, `random_stress_trials.csv`, `stage_timings.csv`, `phase1_metrics_summary.md`, `workspace_reachability_heatmap.png`, `stage_timing_breakdown.png`, `placement_accuracy_plot.png`
+- `src/arm_description/urdf/arm_chain.xacro` — Lowered `world_joint` origin Z from `0.05` to `0.01` so `base_link` bottom sits flush at `z = 0.010 m`
+- `src/arm_moveit_config/config/moveit.rviz` — Enabled `WorkcellOverlay` (`MarkerArray` on `/workcell_markers`)
+- `src/arm_pick_place/scripts/scan_flat_workspace.py` & `generate_workcell_mat.py` — Polar `/compute_ik` scan & `2200×1920 px` mat texture generator (`materials/textures/workcell_mat.png`)
+- `src/arm_pick_place/worlds/{pick_place_world.sdf,benchmark_grid_world.sdf}` — Removed `6 cm` `pickup_table`, added `0.55 × 0.48 × 0.010 m` textured `workcell_baseplate`, outer-wing bins (`z=0.010`), and cylinders (`z=0.040`)
+- `src/arm_pick_place/launch/sim_moveit.launch.py` & `CMakeLists.txt` — Added parent `share/` to `GZ_SIM_RESOURCE_PATH` and installed `materials/` + new scripts
+- `src/arm_pick_place/scripts/{pick_and_place_node.py,phase1_benchmark.py}` — Added radial pitch compensation (`pitch_for_radius`), expanded `[-24°, +36°] × [0.125, 0.200] m` active pickup zone, `/workcell_markers`, flat heights (`z_place=0.090, z_preplace=0.106`), and Before/After area benchmarks
+- `reports/phase1/` — Regenerated `grid_reachability.csv`, `random_stress_trials.csv`, `stage_timings.csv`, `phase1_metrics_summary.md`, and 3 `300 DPI` PNG figures
 
 ## Verified Behavior
-- `grep -rn "robot_ws" src/` -> 0 matches; `colcon build --packages-select arm_description arm_moveit_config arm_pick_place` passed cleanly (`0.66s` / `0.20s`).
-- **Speed A/B (Standard 3-Cylinder Sort)**:
-  - `safe (0.001 s)`: **3/3**, `147.46s` wall / `143.57s` sim (`0.974` RTF)
-  - `fast (0.001 s)`: **3/3**, `34.64s` wall / `33.15s` sim (`0.957` RTF, `4.26x` speedup)
-  - `fast (0.002 s)`: **3/3**, `32.72s` wall / `32.71s` sim (`1.000` RTF, **`4.51x` wall speedup**)
-- **Experiment A (25-Point Workspace Grid, `x in [0.110..0.210]`, `y in [-0.100..+0.100]`)**:
-  - `4/25` (`16.0%`) physical `SUCCESS`, `4/25` IK-reachable (`OUT_OF_REACH=21`, `PLAN_FAIL=0`, `GRIP_OR_EXEC_FAIL=0`), empirically isolating the 5-DOF fixed-pitch top-down grasp annulus **`r in [0.165, 0.183] m`**. Demo table subset: `2/9` (`22.2%`).
-- **Experiment B (5 Randomized Rounds = 15 Picks, `fast` `0.002 s`)**:
-  - **15/15 (`100.0%`)** physical sorting accuracy across all 6 stages.
-  - Mean pick cycle: **`11.55s/pick`** (`34.65s` round mean); planning + IK `< 0.13s/pick` total (`1.1%` of cycle).
-  - Placement error vs. bin center: Mean **`7.63 ± 0.69 mm`** (min `6.56 mm`, max `9.12 mm`; bin inner cavity radius `37.0 mm`).
-- **CLI `--mode random` Smoke Check**: `3/3` physical bin placement in `32.74s` wall / `32.58s` sim.
+- `grep -rn "robot_ws" src/` -> 0 matches; `colcon build --packages-select arm_description arm_moveit_config arm_pick_place` passed cleanly (`0.48s`).
+- `check_urdf` parsed flush `world_joint` (`z=0.010 m`); Gazebo logs showed zero `workcell_mat.png` / PBR loading errors.
+- `standard` (`3/3`, `31.95s` wall), `--mode interactive` `3× Enter=auto` (`3/3`, `29.55s`), and `r` random (`3/3`, `30.02s`) all passed on the flat workcell.
+- **Experiment A (25-Pt Flat Grid)**: `17/25` (`68.0%`) full `SUCCESS` (`17/19 = 89%` IK-reachable, `6` `OUT_OF_REACH`, `2` `PLAN_FAIL`, `0` `GRIP_OR_EXEC_FAIL`).
+- **Experiment B (5 Rounds × 3 = 15 Picks, `fast`, `0.002 s`)**: **15/15 (`100.0%`)** in **`10.34s/pick`** (`31.03s` mean round), bin placement error **`11.30 ± 7.33 mm`** (min `3.38 mm`, max `25.03 mm`). Combined reachable picks (Exp A + Exp B): **`32/34` (`94%`)**.
 
 ## Known Issues / Blockers
-- Because the arm has 5 DOFs with a fixed top-down wrist orientation for vertical cylinder picking, top-down grasp + pre-grasp IK is kinematically restricted to the radial annulus **`r in [0.165, 0.183] m`**. All `--mode random` sampling and Milestone 5 camera placement targets must stay within this arc (`|y| <= 0.080 m`, `r in [0.167, 0.179] m`).
+- Inspect Gazebo GUI + RViz visually in the VM desktop (`ros2 launch arm_pick_place sim_moveit.launch.py`) to confirm PBR mat orientation (`Green/Blue` on `+Y` left wing, `Red` on `-Y` right wing) looks sharp in Ogre2.
 
 ## Exact Next Step
-1. Try the fast live interactive demo on the VM desktop:
+1. Visually inspect the unified flat gridded workcell demo on VM desktop:
    ```bash
    source /opt/ros/lyrical/setup.bash && source ~/arm_v2_ws/install/setup.bash
    ros2 launch arm_pick_place sim_moveit.launch.py
@@ -43,4 +37,4 @@
    source /opt/ros/lyrical/setup.bash && source ~/arm_v2_ws/install/setup.bash
    ros2 run arm_pick_place pick_and_place_node.py --mode interactive --ros-args -p use_sim_time:=true
    ```
-2. Proceed to **Milestone 4**: ESP32 hardware bridge (`hardware_mode:=esp32`, using `speed_profile:=safe`) & servo angle calibration.
+2. Proceed to **Milestone 4**: ESP32 hardware bridge (`hardware_mode:=esp32`, `speed_profile:=safe`) & joint-to-servo calibration.

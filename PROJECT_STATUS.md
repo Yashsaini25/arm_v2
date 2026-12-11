@@ -31,19 +31,19 @@ Detected on `yash@yash-QEMU-Virtual-Machine` (`192.168.64.5`):
   - `arm` group (`base_link` -> `grasp_contact`), `gripper` group (`gripper_joint_1`), `hand` end effector (`ready`: `[0.42, -0.30, 0.40, -1.20, 0.40]`; gripper `open: -0.05` [`~54 mm` gap], `closed: -0.80` [`~23 mm` gap]).
   - `pick_ik/PickIkPlugin` (`mode: global`, `position_scale: 1.0`, `rotation_scale: 0.25`, `position_threshold: 0.004`, `orientation_threshold: 0.30`, `gd_step_size: 0.001`, `memetic_gd_max_time: 0.03`, `stop_optimization_on_valid_solution: true`, `kinematics_solver_timeout: 0.3`).
   - Dual planning pipelines: `ompl` (`RRTConnectkConfigDefault`) + `pilz_industrial_motion_planner` (`PTP` / `LIN`) with `pilz_cartesian_limits.yaml` (`max_trans_vel: 0.05`, `max_trans_acc: 0.05`, `max_rot_vel: 0.25`) and `joint_limits.yaml` (`max_velocity: 1.2`, `max_acceleration: 6.0`, scaling `0.30`/`0.25`).
-- **Gazebo Pick-and-Place (`src/arm_pick_place`)**:
-  - `gz sim 10.5.0` with `dartsim` (`gz-physics-dartsim-plugin`, `2 ms` step validated at `1.000` RTF without grip slip; `bullet-featherstone` rejected due to cylinder instability on spawn) and `gz_ros2_control` software mimic actuation + physical friction gripping (`mu=1.5`).
-  - Selectable `speed_profile` (`fast` simulation default: `0.85/0.70` empty, `0.60/0.50` carrying, `0.50` Pilz `LIN` with `0.18 m/s` Cartesian limits -> **32.72s** 3-cylinder sort vs **147.46s** `safe`, **4.51x speedup**).
-  - Table (`0.09 x 0.180 x 0.06 m` at `(0.162, 0.0, 0.030)`), cylinders (`red (0.155, 0.075, 0.090)`, `green (0.170, 0.000, 0.090)`, `blue (0.155, -0.075, 0.090)`), bins (`red (0.080, 0.155)`, `green (-0.020, 0.175)`, `blue (0.108, -0.142)`).
-  - 5-DOF top-down grasp IK envelope empirically mapped via `phase1_benchmark.py`: radial annulus **`r in [0.165, 0.183] m`**.
-  - Modes: `--mode standard`, `--mode random`, `--mode interactive`, plus `/detected_objects` JSON topic (Milestone 5) and automated CSV/PNG benchmark reports under `reports/phase1/` (**19/19 = 100%** combined reachable arc sorting [Exp A 4/4 + Exp B 15/15], **`7.63 ± 0.69 mm`** bin error).
+- **Gazebo Pick-and-Place (`src/arm_pick_place`, Option 1 Unified Flat Workcell)**:
+  - `gz sim 10.5.0` with `dartsim` (`gz-physics-dartsim-plugin`, `2 ms` step at `0.997-1.000` RTF) and `gz_ros2_control` software mimic actuation + physical friction gripping (`mu=1.5`).
+  - Unified flat `0.55 x 0.48 x 0.010 m` `workcell_baseplate` centered at `(0.095, 0.0, 0.005)` (`z_top = 0.010 m`); `world_joint` lowered to `z = 0.010 m` so `base_link`, all 3 cylinders (`z_center = 0.040 m`), and all 3 outer-wing bins (`z_base = 0.010 m`) sit flush on one gridded mat (`workcell_mat.png` + `/workcell_markers` RViz `MarkerArray`).
+  - Selectable `speed_profile` (`fast` simulation default -> **31.95s** 3-cylinder flat sort vs **147.46s** `safe`, **4.62x speedup**).
+  - Expanded Active Pickup Zone via smooth radial pitch (`+10°` at `125 mm` -> `0°` at `>=190 mm`): **`r in [0.125, 0.200] m`**, **`theta in [-24°, +36°]`** (**`127.6 cm²`**, **`4.32x`** vs old `29.5 cm²` pedestal); outer-wing bins: `red (0.102, -0.148)`, `green (0.040, +0.172)`, `blue (-0.064, +0.167)`.
+  - Modes: `--mode standard`, `--mode random`, `--mode interactive` (`>= 0.075 m` spacing + arc bounds), `/detected_objects` (Milestone 5), and Phase 1 CSV/PNG reports (`reports/phase1/`: Exp A `17/25` [`89%` IK-reachable], Exp B **`15/15 = 100%`** in `10.34s/pick`, **`11.30 ± 7.33 mm`** bin error).
 
 ## Milestone Tracker
 | Milestone | Scope | Status |
 | :--- | :--- | :--- |
 | **Milestone 1** | `arm_description` modular Xacro, primitive collisions, 1-DOF mimic gripper, RViz verification | **DONE** |
 | **Milestone 2** | MoveIt 2 5-DOF configuration (`arm_moveit_config`, SRDF, `pick_ik`, OMPL + Pilz, `ros2_control`) | **DONE** (5/5 OMPL & 5/5 Pilz `LIN` verified headless; interactive RViz marker test ready for GUI) |
-| **Milestone 3** | Gazebo (`gz sim 10.5.0`) staged pick-and-place simulation & `ros2_control` | **DONE** (9/9 Milestone 3 `safe` baseline + Phase 1 `fast` 4.51x speedup, 15/15 random stress & 25-pt grid plots in `reports/phase1/`) |
+| **Milestone 3** | Gazebo (`gz sim 10.5.0`) staged pick-and-place simulation & `ros2_control` | **DONE** (Option 1 flush flat workcell: `4.32x` area [`127.6 cm²`], `4.62x` speed [`31.95s`], `15/15` random stress) |
 | **Milestone 4** | ESP32 hardware bridge & joint-to-servo calibration | **PENDING** |
 | **Milestone 5** | Overhead camera homography & colored cylinder pose detection | **PENDING** |
 | **Milestone 6** | Full end-to-end integration (Camera → MoveIt 2 → ESP32/Gazebo sorting) | **PENDING** |
