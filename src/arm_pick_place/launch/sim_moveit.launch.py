@@ -18,13 +18,29 @@ from moveit_configs_utils import MoveItConfigsBuilder
 
 def _launch_setup(context, *args, **kwargs):
     headless = LaunchConfiguration("headless").perform(context).lower() == "true"
+    speed_profile = LaunchConfiguration("speed_profile").perform(context).strip().lower()
+    if speed_profile not in ("fast", "safe"):
+        raise ValueError(f"Unsupported speed_profile '{speed_profile}' (use 'fast' or 'safe')")
 
     arm_desc_share = get_package_share_directory("arm_description")
     moveit_pkg_share = get_package_share_directory("arm_moveit_config")
     pick_place_share = get_package_share_directory("arm_pick_place")
     ros_gz_sim_share = get_package_share_directory("ros_gz_sim")
 
-    world_path = os.path.join(pick_place_share, "worlds", "pick_place_world.sdf")
+    world_arg = LaunchConfiguration("world_file").perform(context).strip()
+    world_path = (
+        world_arg
+        if os.path.isabs(world_arg)
+        else os.path.join(pick_place_share, "worlds", world_arg)
+    )
+    joint_limits_file = (
+        "config/joint_limits_fast.yaml" if speed_profile == "fast" else "config/joint_limits.yaml"
+    )
+    pilz_limits_file = (
+        "config/pilz_cartesian_limits_fast.yaml"
+        if speed_profile == "fast"
+        else "config/pilz_cartesian_limits.yaml"
+    )
     urdf_path = os.path.join(arm_desc_share, "urdf", "arm.urdf.xacro")
     ros2_controllers_path = os.path.join(
         moveit_pkg_share, "config", "ros2_controllers.yaml"
@@ -50,12 +66,12 @@ def _launch_setup(context, *args, **kwargs):
         )
         .robot_description_semantic(file_path="config/arm.srdf")
         .robot_description_kinematics(file_path="config/kinematics.yaml")
-        .joint_limits(file_path="config/joint_limits.yaml")
+        .joint_limits(file_path=joint_limits_file)
         .planning_pipelines(
             default_planning_pipeline="ompl",
             pipelines=["ompl", "pilz_industrial_motion_planner"],
         )
-        .pilz_cartesian_limits(file_path="config/pilz_cartesian_limits.yaml")
+        .pilz_cartesian_limits(file_path=pilz_limits_file)
         .trajectory_execution(file_path="config/moveit_controllers.yaml")
         .planning_scene_monitor(
             publish_planning_scene=True,
@@ -221,6 +237,16 @@ def generate_launch_description():
             "use_rviz",
             default_value="true",
             description="Launch RViz2 with MoveIt MotionPlanning plugin",
+        ),
+        DeclareLaunchArgument(
+            "speed_profile",
+            default_value="fast",
+            description="Motion speed profile: fast (default for simulation) or safe",
+        ),
+        DeclareLaunchArgument(
+            "world_file",
+            default_value="pick_place_world.sdf",
+            description="World SDF filename under worlds/ or absolute path",
         ),
         OpaqueFunction(function=_launch_setup),
     ])

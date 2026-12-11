@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
+import argparse
 import json
 import math
+import random
+import subprocess
+import sys
 import time
 import numpy as np
 
@@ -35,6 +39,31 @@ R_TOPDOWN_REF = np.array([
     [ 0.185851,  0.941617,  0.280743],
 ], dtype=float)
 REF_AZIMUTH = 0.133362
+
+SPEED_PROFILES = {
+    "safe": {
+        "ompl_empty": (0.35, 0.35),
+        "ompl_carry": (0.35, 0.35),
+        "lin_empty": (0.15, 0.15),
+        "lin_carry": (0.15, 0.15),
+        "lin_fallback": (0.15, 0.15),
+        "ready": (0.35, 0.35),
+        "gripper_dur": 1.2,
+        "gripper_settle": 0.40,
+        "post_cycle_settle": 0.50,
+    },
+    "fast": {
+        "ompl_empty": (0.85, 0.70),
+        "ompl_carry": (0.60, 0.50),
+        "lin_empty": (0.50, 0.50),
+        "lin_carry": (0.48, 0.48),
+        "lin_fallback": (0.35, 0.35),
+        "ready": (0.85, 0.70),
+        "gripper_dur": 0.45,
+        "gripper_settle": 0.12,
+        "post_cycle_settle": 0.10,
+    },
+}
 
 
 def mat_to_quat(R: np.ndarray):
@@ -78,6 +107,62 @@ def make_pose(x: float, y: float, z: float, qx=0.0, qy=0.0, qz=0.0, qw=1.0) -> P
     return p
 
 
+def sample_random_targets(
+    rng=None,
+    r_range=(0.167, 0.179),
+    min_dist=0.075,
+    z=0.090,
+):
+    rng = rng or random.Random()
+    colors = ["red", "green", "blue"]
+    sectors = [(-0.47, -0.38), (-0.08, 0.08), (0.38, 0.47)]
+    for _ in range(5000):
+        c_order = colors[:]
+        rng.shuffle(c_order)
+        pts = []
+        for lo, hi in sectors:
+            r = rng.uniform(*r_range)
+            th = rng.uniform(lo, hi)
+            pts.append((r * math.cos(th), r * math.sin(th)))
+        ok = True
+        for i in range(len(pts)):
+            if abs(pts[i][1]) > 0.080:
+                ok = False
+                break
+            for j in range(i + 1, len(pts)):
+                if math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]) < min_dist:
+                    ok = False
+                    break
+            if not ok:
+                break
+        if ok:
+            return [
+                {"color": c, "name": f"cylinder_{c}", "x": round(x, 4), "y": round(y, 4), "z": z}
+                for c, (x, y) in zip(c_order, pts)
+            ]
+    raise RuntimeError("Failed to sample 3 non-overlapping reachable table positions")
+
+
+def set_gazebo_pose(world_name: str, model_name: str, x: float, y: float, z: float) -> bool:
+    req = f'name: "{model_name}" position {{ x: {x:.5f} y: {y:.5f} z: {z:.5f} }} orientation {{ w: 1.0 }}'
+    cmd = [
+        "gz",
+        "service",
+        "-s",
+        f"/world/{world_name}/set_pose",
+        "--reqtype",
+        "gz.msgs.Pose",
+        "--reptype",
+        "gz.msgs.Boolean",
+        "--timeout",
+        "5000",
+        "--req",
+        req,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return res.returncode == 0 and "true" in res.stdout.lower()
+
+
 class PickAndPlaceNode(Node):
     GRIPPER_OPEN = -0.05     # ~54 mm inner gap
     GRIPPER_CLOSED = -0.80   # ~23 mm inner gap (pinches 26 mm cylinder)
@@ -103,9 +188,28 @@ class PickAndPlaceNode(Node):
         {"color": "blue", "name": "cylinder_blue", "x": 0.155, "y": -0.075, "z": 0.090},
     ]
 
-    def __init__(self):
+    TABLE_STANDARD = ([0.09, 0.180, 0.06], (0.162, 0.0, 0.030))
+    TABLE_GRID = ([0.14, 0.240, 0.06], (0.160, 0.0, 0.030))
+
+    def __init__(self, cli_mode=None, cli_speed=None, cli_rounds=None, grid_world=False):
         super().__init__("pick_and_place_node")
         self.declare_parameter("use_builtin_targets", True)
+        self.declare_parameter("mode", cli_mode or "standard")
+        self.declare_parameter("speed_profile", cli_speed or "fast")
+        self.declare_parameter("rounds", int(cli_rounds or 1))
+        self.declare_parameter("world_name", "pick_place_world")
+        self.declare_parameter("grid_world", bool(grid_world))
+
+        self.mode = str(cli_mode or self.get_parameter("mode").value).strip().lower()
+        self.speed_profile_name = str(
+            cli_speed or self.get_parameter("speed_profile").value
+        ).strip().lower()
+        if self.speed_profile_name not in SPEED_PROFILES:
+            raise ValueError(f"Unknown speed_profile '{self.speed_profile_name}'")
+        self.sp = SPEED_PROFILES[self.speed_profile_name]
+        self.rounds = int(cli_rounds or self.get_parameter("rounds").value)
+        self.world_name = str(self.get_parameter("world_name").value)
+        self.grid_world = bool(grid_world or self.get_parameter("grid_world").value)
 
         self.move_client = ActionClient(self, MoveGroup, "/move_action")
         self.gripper_client = ActionClient(
@@ -128,6 +232,12 @@ class PickAndPlaceNode(Node):
 
         U, _, Vt = np.linalg.svd(R_TOPDOWN_REF)
         self.R_ref = U @ Vt
+        self.get_logger().info(
+            f"Initialized PickAndPlaceNode (mode={self.mode}, speed_profile={self.speed_profile_name}, grid_world={self.grid_world})"
+        )
+
+    def _now_sim(self) -> float:
+        return self.get_clock().now().nanoseconds / 1e9
 
     def _pose_cb(self, name: str, msg: PoseStamped):
         p = msg.pose.position
@@ -167,15 +277,17 @@ class PickAndPlaceNode(Node):
         scene = PlanningScene()
         scene.is_diff = True
 
+        dims, (tx, ty, tz) = self.TABLE_GRID if self.grid_world else self.TABLE_STANDARD
         table = CollisionObject()
         table.header.frame_id = "world"
         table.id = "pickup_table"
         table.operation = CollisionObject.ADD
-        table.primitives.append(SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[0.09, 0.180, 0.06]))
-        table.primitive_poses.append(make_pose(0.162, 0.0, 0.030))
+        table.primitives.append(SolidPrimitive(type=SolidPrimitive.BOX, dimensions=dims))
+        table.primitive_poses.append(make_pose(tx, ty, tz))
         scene.world.collision_objects.append(table)
 
-        for color, (bx, by) in self.BINS.items():
+        bins_to_add = {"green": self.BINS["green"]} if self.grid_world else self.BINS
+        for color, (bx, by) in bins_to_add.items():
             bobj = CollisionObject()
             bobj.header.frame_id = "world"
             bobj.id = f"bin_{color}"
@@ -187,8 +299,8 @@ class PickAndPlaceNode(Node):
                 ([0.074, 0.008, 0.045], (bx, by + 0.041, 0.0375)),
                 ([0.074, 0.008, 0.045], (bx, by - 0.041, 0.0375)),
             ]
-            for dims, (px, py, pz) in parts:
-                bobj.primitives.append(SolidPrimitive(type=SolidPrimitive.BOX, dimensions=dims))
+            for bdims, (px, py, pz) in parts:
+                bobj.primitives.append(SolidPrimitive(type=SolidPrimitive.BOX, dimensions=bdims))
                 bobj.primitive_poses.append(make_pose(px, py, pz))
             scene.world.collision_objects.append(bobj)
 
@@ -268,69 +380,150 @@ class PickAndPlaceNode(Node):
         return self._apply_scene(scene)
 
     def _sleep_sim(self, sec: float):
-        end = time.monotonic() + sec
-        while time.monotonic() < end and rclpy.ok():
-            rclpy.spin_once(self, timeout_sec=0.05)
+        if sec <= 0.0:
+            return
+        t0 = self._now_sim()
+        end_w = time.monotonic() + max(sec * 3.0, sec + 0.5)
+        while rclpy.ok() and time.monotonic() < end_w:
+            rclpy.spin_once(self, timeout_sec=0.02)
+            if t0 > 0.0 and (self._now_sim() - t0) >= sec:
+                return
+            if t0 <= 0.0 and (time.monotonic() + sec) >= end_w:
+                return
 
-    def command_gripper(self, position: float, duration_sec: float = 1.2) -> bool:
+    def command_gripper(self, position: float, duration_sec=None):
+        dur = float(duration_sec if duration_sec is not None else self.sp["gripper_dur"])
+        t_w0 = time.monotonic()
+        t_s0 = self._now_sim()
+
         goal = FollowJointTrajectory.Goal()
         goal.trajectory.joint_names = ["gripper_joint_1"]
         pt = JointTrajectoryPoint()
         pt.positions = [float(position)]
-        pt.time_from_start.sec = int(duration_sec)
-        pt.time_from_start.nanosec = int((duration_sec % 1.0) * 1e9)
+        pt.time_from_start.sec = int(dur)
+        pt.time_from_start.nanosec = int((dur % 1.0) * 1e9)
         goal.trajectory.points.append(pt)
 
         fut = self.gripper_client.send_goal_async(goal)
         rclpy.spin_until_future_complete(self, fut, timeout_sec=10.0)
         gh = fut.result()
         if not gh or not gh.accepted:
-            return False
+            return False, {"plan_s": 0.0, "exec_wall_s": time.monotonic() - t_w0, "exec_sim_s": max(0.0, self._now_sim() - t_s0)}
         rfut = gh.get_result_async()
         rclpy.spin_until_future_complete(self, rfut, timeout_sec=15.0)
         res = rfut.result()
-        self._sleep_sim(0.4)
-        return bool(res and res.result.error_code == 0)
+        self._sleep_sim(self.sp["gripper_settle"])
+        ok = bool(res and res.result.error_code == 0)
+        return ok, {
+            "plan_s": 0.0,
+            "exec_wall_s": time.monotonic() - t_w0,
+            "exec_sim_s": max(0.0, self._now_sim() - t_s0),
+        }
 
-    def solve_topdown_ik(self, x: float, y: float, z: float):
-        req = GetPositionIK.Request()
-        req.ik_request.group_name = "arm"
-        req.ik_request.ik_link_name = "grasp_contact"
-        req.ik_request.avoid_collisions = True
+    def solve_topdown_ik(self, x: float, y: float, z: float, attempts: int = 2):
+        for _ in range(attempts):
+            req = GetPositionIK.Request()
+            req.ik_request.group_name = "arm"
+            req.ik_request.ik_link_name = "grasp_contact"
+            req.ik_request.avoid_collisions = True
 
-        j1_seed = max(-1.5, min(1.5, 0.42 - math.atan2(y, x)))
-        req.ik_request.robot_state.joint_state.name = list(self.ARM_JOINTS)
-        req.ik_request.robot_state.joint_state.position = [j1_seed, -0.30, 0.40, -1.20, 0.40]
+            j1_seed = max(-1.5, min(1.5, 0.42 - math.atan2(y, x)))
+            req.ik_request.robot_state.joint_state.name = list(self.ARM_JOINTS)
+            req.ik_request.robot_state.joint_state.position = [j1_seed, -0.30, 0.40, -1.20, 0.40]
 
-        qx, qy, qz, qw = self._radial_quat(x, y)
-        ps = PoseStamped()
-        ps.header.frame_id = "world"
-        ps.pose = make_pose(x, y, z, qx, qy, qz, qw)
-        req.ik_request.pose_stamped = ps
+            qx, qy, qz, qw = self._radial_quat(x, y)
+            ps = PoseStamped()
+            ps.header.frame_id = "world"
+            ps.pose = make_pose(x, y, z, qx, qy, qz, qw)
+            req.ik_request.pose_stamped = ps
 
-        fut = self.ik_cli.call_async(req)
-        rclpy.spin_until_future_complete(self, fut, timeout_sec=5.0)
-        res = fut.result()
-        if not res or res.error_code.val != 1:
-            return None
-        name_to_val = dict(zip(res.solution.joint_state.name, res.solution.joint_state.position))
-        return {jn: float(name_to_val[jn]) for jn in self.ARM_JOINTS}
+            fut = self.ik_cli.call_async(req)
+            rclpy.spin_until_future_complete(self, fut, timeout_sec=5.0)
+            res = fut.result()
+            if res and res.error_code.val == 1:
+                name_to_val = dict(zip(res.solution.joint_state.name, res.solution.joint_state.position))
+                return {jn: float(name_to_val[jn]) for jn in self.ARM_JOINTS}
+        return None
 
-    def move_pose_ompl(self, x: float, y: float, z: float) -> bool:
+    def _send_move_group(self, req: MotionPlanRequest):
+        goal = MoveGroup.Goal()
+        goal.request = req
+        goal.planning_options.plan_only = False
+
+        t_w0 = time.monotonic()
+        t_s0 = self._now_sim()
+        exec_wall_start = [None]
+        exec_sim_start = [None]
+
+        def fb_cb(fb_msg):
+            st = getattr(fb_msg.feedback, "state", "")
+            if st == "MONITOR" and exec_wall_start[0] is None:
+                exec_wall_start[0] = time.monotonic()
+                exec_sim_start[0] = self._now_sim()
+
+        fut = self.move_client.send_goal_async(goal, feedback_callback=fb_cb)
+        rclpy.spin_until_future_complete(self, fut, timeout_sec=15.0)
+        gh = fut.result()
+        if not gh or not gh.accepted:
+            return False, {"ok": False, "has_traj": False, "error_code": -999, "plan_s": 0.0, "exec_wall_s": 0.0, "exec_sim_s": 0.0}
+        rfut = gh.get_result_async()
+        rclpy.spin_until_future_complete(self, rfut, timeout_sec=45.0)
+        wrapped = rfut.result()
+        t_w1 = time.monotonic()
+        t_s1 = self._now_sim()
+
+        if not wrapped:
+            return False, {"ok": False, "has_traj": False, "error_code": -998, "plan_s": t_w1 - t_w0, "exec_wall_s": 0.0, "exec_sim_s": 0.0}
+
+        res = wrapped.result
+        has_traj = len(res.planned_trajectory.joint_trajectory.points) > 0
+        plan_s = float(res.planning_time) if res.planning_time > 0.0 else (
+            (exec_wall_start[0] - t_w0) if exec_wall_start[0] else (t_w1 - t_w0)
+        )
+        if exec_wall_start[0] is not None:
+            exec_wall_s = max(0.0, t_w1 - exec_wall_start[0])
+            exec_sim_s = max(0.0, t_s1 - exec_sim_start[0])
+        else:
+            exec_wall_s = max(0.0, (t_w1 - t_w0) - plan_s) if has_traj else 0.0
+            exec_sim_s = max(0.0, t_s1 - t_s0) if has_traj else 0.0
+
+        ok = res.error_code.val == 1
+        return ok, {
+            "ok": ok,
+            "has_traj": has_traj,
+            "error_code": int(res.error_code.val),
+            "plan_s": plan_s,
+            "exec_wall_s": exec_wall_s,
+            "exec_sim_s": exec_sim_s,
+        }
+
+    def move_pose_ompl(self, x: float, y: float, z: float, carrying: bool = False):
+        t0 = time.monotonic()
         joint_sol = self.solve_topdown_ik(x, y, z)
+        ik_s = time.monotonic() - t0
         if joint_sol is None:
             self.get_logger().warning(f"IK failed for OMPL target ({x:.3f}, {y:.3f}, {z:.3f})")
-            return False
-        return self.move_joints(joint_sol)
+            return False, {"ok": False, "has_traj": False, "error_code": -31, "plan_s": ik_s, "exec_wall_s": 0.0, "exec_sim_s": 0.0}
+        vel, acc = self.sp["ompl_carry"] if carrying else self.sp["ompl_empty"]
+        ok, m = self.move_joints(joint_sol, vel_scale=vel, acc_scale=acc)
+        m["plan_s"] += ik_s
+        return ok, m
 
-    def move_pose_lin(self, x: float, y: float, z: float) -> bool:
-        for _ in range(3):
-            if self._move_pose_lin_once(x, y, z):
-                return True
-        return False
+    def move_pose_lin(self, x: float, y: float, z: float, carrying: bool = False):
+        primary = self.sp["lin_carry"] if carrying else self.sp["lin_empty"]
+        attempts = [primary, primary, self.sp["lin_fallback"]]
+        total_plan = 0.0
+        last_m = {"ok": False, "has_traj": False, "error_code": -1, "plan_s": 0.0, "exec_wall_s": 0.0, "exec_sim_s": 0.0}
+        for vel, acc in attempts:
+            ok, m = self._move_pose_lin_once(x, y, z, vel, acc)
+            total_plan += m["plan_s"]
+            last_m = dict(m)
+            last_m["plan_s"] = total_plan
+            if ok:
+                return True, last_m
+        return False, last_m
 
-    def _move_pose_lin_once(self, x: float, y: float, z: float) -> bool:
-        goal = MoveGroup.Goal()
+    def _move_pose_lin_once(self, x: float, y: float, z: float, vel_scale: float, acc_scale: float):
         req = MotionPlanRequest()
         req.group_name = "arm"
         req.pipeline_id = "pilz_industrial_motion_planner"
@@ -338,8 +531,8 @@ class PickAndPlaceNode(Node):
         req.start_state.is_diff = True
         req.num_planning_attempts = 5
         req.allowed_planning_time = 5.0
-        req.max_velocity_scaling_factor = 0.15
-        req.max_acceleration_scaling_factor = 0.15
+        req.max_velocity_scaling_factor = float(vel_scale)
+        req.max_acceleration_scaling_factor = float(acc_scale)
 
         qx, qy, qz, qw = self._radial_quat(x, y)
         target = make_pose(x, y, z, qx, qy, qz, qw)
@@ -367,21 +560,11 @@ class PickAndPlaceNode(Node):
         c.orientation_constraints.append(oc)
         req.goal_constraints.append(c)
 
-        goal.request = req
-        goal.planning_options.plan_only = False
+        return self._send_move_group(req)
 
-        fut = self.move_client.send_goal_async(goal)
-        rclpy.spin_until_future_complete(self, fut, timeout_sec=15.0)
-        gh = fut.result()
-        if not gh or not gh.accepted:
-            return False
-        rfut = gh.get_result_async()
-        rclpy.spin_until_future_complete(self, rfut, timeout_sec=45.0)
-        res = rfut.result().result
-        return res.error_code.val == 1
-
-    def move_joints(self, joint_map: dict) -> bool:
-        goal = MoveGroup.Goal()
+    def move_joints(self, joint_map: dict, vel_scale=None, acc_scale=None):
+        vel = float(vel_scale if vel_scale is not None else self.sp["ready"][0])
+        acc = float(acc_scale if acc_scale is not None else self.sp["ready"][1])
         req = MotionPlanRequest()
         req.group_name = "arm"
         req.pipeline_id = "ompl"
@@ -389,8 +572,8 @@ class PickAndPlaceNode(Node):
         req.start_state.is_diff = True
         req.num_planning_attempts = 5
         req.allowed_planning_time = 5.0
-        req.max_velocity_scaling_factor = 0.35
-        req.max_acceleration_scaling_factor = 0.35
+        req.max_velocity_scaling_factor = vel
+        req.max_acceleration_scaling_factor = acc
 
         c = Constraints()
         for jn, val in joint_map.items():
@@ -402,20 +585,10 @@ class PickAndPlaceNode(Node):
             jc.weight = 1.0
             c.joint_constraints.append(jc)
         req.goal_constraints.append(c)
-        goal.request = req
-        goal.planning_options.plan_only = False
 
-        fut = self.move_client.send_goal_async(goal)
-        rclpy.spin_until_future_complete(self, fut, timeout_sec=15.0)
-        gh = fut.result()
-        if not gh or not gh.accepted:
-            return False
-        rfut = gh.get_result_async()
-        rclpy.spin_until_future_complete(self, rfut, timeout_sec=45.0)
-        res = rfut.result().result
-        return res.error_code.val == 1
+        return self._send_move_group(req)
 
-    def run_cycle(self, target: dict) -> dict:
+    def run_cycle(self, target: dict):
         color = target["color"]
         obj_id = target.get("name", f"cylinder_{color}")
         tx, ty, tz = float(target["x"]), float(target["y"]), float(target["z"])
@@ -434,14 +607,25 @@ class PickAndPlaceNode(Node):
             "transit": False,
             "place": False,
         }
+        timings = {}
+        failure_kind = None
 
         bin_id = f"bin_{color}"
         attached = False
         try:
-            if not self.command_gripper(self.GRIPPER_OPEN):
-                return stages
-            if not self.move_pose_ompl(tx, ty, z_pregrasp):
-                return stages
+            g_ok, gm = self.command_gripper(self.GRIPPER_OPEN)
+            if not g_ok:
+                failure_kind = "GRIP_OR_EXEC_FAIL"
+                return stages, timings, failure_kind
+            ok, m = self.move_pose_ompl(tx, ty, z_pregrasp, carrying=False)
+            timings["pre_grasp"] = {
+                "plan_s": m["plan_s"],
+                "exec_wall_s": m["exec_wall_s"] + gm["exec_wall_s"],
+                "exec_sim_s": m["exec_sim_s"] + gm["exec_sim_s"],
+            }
+            if not ok:
+                failure_kind = "GRIP_OR_EXEC_FAIL" if m["has_traj"] else "PLAN_FAIL"
+                return stages, timings, failure_kind
             stages["pre_grasp"] = True
 
             self.set_acm_entry(
@@ -449,29 +633,53 @@ class PickAndPlaceNode(Node):
                 True,
                 ["finger_1", "finger_2", "link_5", "gripper_servo_fixed", "pickup_table"],
             )
-            if not self.move_pose_lin(tx, ty, z_grasp):
-                return stages
+            ok, m = self.move_pose_lin(tx, ty, z_grasp, carrying=False)
+            timings["approach"] = {k: m[k] for k in ("plan_s", "exec_wall_s", "exec_sim_s")}
+            if not ok:
+                failure_kind = "GRIP_OR_EXEC_FAIL" if m["has_traj"] else "PLAN_FAIL"
+                return stages, timings, failure_kind
             stages["approach"] = True
 
-            if not self.command_gripper(self.GRIPPER_CLOSED):
-                return stages
+            g_ok, gm = self.command_gripper(self.GRIPPER_CLOSED)
+            timings["grasp"] = gm
+            if not g_ok:
+                failure_kind = "GRIP_OR_EXEC_FAIL"
+                return stages, timings, failure_kind
             self.attach_cylinder(obj_id)
             attached = True
             stages["grasp"] = True
 
-            if not self.move_pose_lin(tx, ty, z_pregrasp):
-                return stages
+            ok, m = self.move_pose_lin(tx, ty, z_pregrasp, carrying=True)
+            timings["lift"] = {k: m[k] for k in ("plan_s", "exec_wall_s", "exec_sim_s")}
+            if not ok:
+                failure_kind = "GRIP_OR_EXEC_FAIL" if m["has_traj"] else "PLAN_FAIL"
+                return stages, timings, failure_kind
             stages["lift"] = True
 
-            if not self.move_pose_ompl(bx, by, z_preplace):
-                return stages
+            ok, m = self.move_pose_ompl(bx, by, z_preplace, carrying=True)
+            timings["transit"] = {k: m[k] for k in ("plan_s", "exec_wall_s", "exec_sim_s")}
+            if not ok:
+                failure_kind = "GRIP_OR_EXEC_FAIL" if m["has_traj"] else "PLAN_FAIL"
+                return stages, timings, failure_kind
             stages["transit"] = True
 
             self.set_acm_entry(obj_id, True, [bin_id])
-            if not self.move_pose_lin(bx, by, z_place):
-                return stages
-            if not self.command_gripper(self.GRIPPER_OPEN):
-                return stages
+            ok, m1 = self.move_pose_lin(bx, by, z_place, carrying=True)
+            if not ok:
+                timings["place"] = {k: m1[k] for k in ("plan_s", "exec_wall_s", "exec_sim_s")}
+                failure_kind = "GRIP_OR_EXEC_FAIL" if m1["has_traj"] else "PLAN_FAIL"
+                return stages, timings, failure_kind
+
+            g_ok, gm_open = self.command_gripper(self.GRIPPER_OPEN)
+            if not g_ok:
+                timings["place"] = {
+                    "plan_s": m1["plan_s"],
+                    "exec_wall_s": m1["exec_wall_s"] + gm_open["exec_wall_s"],
+                    "exec_sim_s": m1["exec_sim_s"] + gm_open["exec_sim_s"],
+                }
+                failure_kind = "GRIP_OR_EXEC_FAIL"
+                return stages, timings, failure_kind
+
             self.detach_cylinder(obj_id, bx, by, 0.046)
             attached = False
             self.set_acm_entry(
@@ -479,8 +687,15 @@ class PickAndPlaceNode(Node):
                 False,
                 ["finger_1", "finger_2", "link_5", "gripper_servo_fixed", "pickup_table"],
             )
-            if not self.move_pose_lin(bx, by, z_preplace):
-                return stages
+            ok, m2 = self.move_pose_lin(bx, by, z_preplace, carrying=False)
+            timings["place"] = {
+                "plan_s": m1["plan_s"] + m2["plan_s"],
+                "exec_wall_s": m1["exec_wall_s"] + gm_open["exec_wall_s"] + m2["exec_wall_s"],
+                "exec_sim_s": m1["exec_sim_s"] + gm_open["exec_sim_s"] + m2["exec_sim_s"],
+            }
+            if not ok:
+                failure_kind = "GRIP_OR_EXEC_FAIL" if m2["has_traj"] else "PLAN_FAIL"
+                return stages, timings, failure_kind
             stages["place"] = True
         finally:
             if attached:
@@ -495,10 +710,205 @@ class PickAndPlaceNode(Node):
                 self.command_gripper(self.GRIPPER_OPEN)
             self.move_joints(self.READY_JOINTS)
 
-        return stages
+        return stages, timings, failure_kind
+
+    def teleport_and_populate(self, targets):
+        for t in targets:
+            cname = t.get("name", f"cylinder_{t['color']}")
+            ok = set_gazebo_pose(self.world_name, cname, t["x"], t["y"], t["z"])
+            if not ok:
+                self.get_logger().warning(f"Failed gz set_pose for {cname}")
+        self._sleep_sim(0.4)
+        self.populate_scene(targets)
+
+    def run_targets(self, targets, teleport_first: bool = False):
+        if teleport_first:
+            self.teleport_and_populate(targets)
+        else:
+            self.populate_scene(targets)
+        self.move_joints(self.READY_JOINTS)
+
+        t_round_w0 = time.monotonic()
+        t_round_s0 = self._now_sim()
+        summary = []
+        for t in targets:
+            cname = t.get("name", f"cylinder_{t['color']}")
+            self.get_logger().info(
+                f"=== Sorting {t['color']} ({cname}) at ({t['x']:.3f}, {t['y']:.3f}, {t['z']:.3f}) ==="
+            )
+            t_c_w0 = time.monotonic()
+            t_c_s0 = self._now_sim()
+            st, timings, failure_kind = self.run_cycle(t)
+            self._sleep_sim(self.sp["post_cycle_settle"])
+            c_wall = time.monotonic() - t_c_w0
+            c_sim = max(0.0, self._now_sim() - t_c_s0)
+
+            gzp = self.gz_poses.get(cname)
+            bx, by = self.BINS[t["color"]]
+            in_bin = False
+            err_mm = None
+            if gzp is not None:
+                in_bin = abs(gzp[0] - bx) <= 0.045 and abs(gzp[1] - by) <= 0.045 and gzp[2] < 0.08
+                err_mm = math.hypot(gzp[0] - bx, gzp[1] - by) * 1000.0
+                self.get_logger().info(
+                    f"Gazebo pose {cname}: ({gzp[0]:.4f}, {gzp[1]:.4f}, {gzp[2]:.4f}) "
+                    f"bin=({bx:.3f}, {by:.3f}) err={err_mm:.1f}mm in_bin={in_bin}"
+                )
+            else:
+                self.get_logger().warning(f"No bridged Gazebo pose for {cname}")
+
+            ok = all(st.values())
+            if ok and not in_bin:
+                failure_kind = "GRIP_OR_EXEC_FAIL"
+            status = "SUCCESS" if (ok and in_bin) else (failure_kind or "GRIP_OR_EXEC_FAIL")
+            summary.append({
+                "color": t["color"],
+                "name": cname,
+                "target": (t["x"], t["y"], t["z"]),
+                "ok": ok,
+                "in_bin": in_bin,
+                "status": status,
+                "stages": st,
+                "timings": timings,
+                "gz_pose": gzp,
+                "bin": (bx, by),
+                "err_mm": err_mm,
+                "cycle_wall_s": c_wall,
+                "cycle_sim_s": c_sim,
+            })
+            self.get_logger().info(
+                f"Result {t['color']}: status={status}, wall={c_wall:.2f}s, sim={c_sim:.2f}s, stages={st}"
+            )
+
+        round_wall = time.monotonic() - t_round_w0
+        round_sim = max(0.0, self._now_sim() - t_round_s0)
+        return summary, round_wall, round_sim
+
+    def evaluate_grid_point(self, x: float, y: float, z: float = 0.090):
+        cname = "cylinder_green"
+        target = {"color": "green", "name": cname, "x": float(x), "y": float(y), "z": float(z)}
+
+        # Ensure empty table + clean ACM before checking IK reachability at (x, y)
+        rm = CollisionObject()
+        rm.header.frame_id = "world"
+        rm.id = cname
+        rm.operation = CollisionObject.REMOVE
+        sc = PlanningScene()
+        sc.is_diff = True
+        sc.world.collision_objects.append(rm)
+        self._apply_scene(sc)
+        self.populate_scene([])
+
+        # Check IK reachability first at grasp and pre-grasp heights
+        ik_grasp = self.solve_topdown_ik(x, y, z + 0.005, attempts=2)
+        ik_pre = self.solve_topdown_ik(x, y, z + 0.065, attempts=2)
+        if ik_grasp is None or ik_pre is None:
+            return {
+                "x": float(x),
+                "y": float(y),
+                "ik_reachable": False,
+                "status": "OUT_OF_REACH",
+                "in_bin": False,
+                "err_mm": None,
+                "cycle_wall_s": 0.0,
+                "cycle_sim_s": 0.0,
+                "stages": {s: False for s in ("pre_grasp", "approach", "grasp", "lift", "transit", "place")},
+            }
+
+        self.set_acm_entry(cname, False, ["bin_green", "finger_1", "finger_2", "link_5", "gripper_servo_fixed", "pickup_table"])
+        summary, _, _ = self.run_targets([target], teleport_first=True)
+        r = summary[0]
+        return {
+            "x": float(x),
+            "y": float(y),
+            "ik_reachable": True,
+            "status": r["status"],
+            "in_bin": r["in_bin"],
+            "err_mm": r["err_mm"],
+            "cycle_wall_s": r["cycle_wall_s"],
+            "cycle_sim_s": r["cycle_sim_s"],
+            "stages": r["stages"],
+        }
+
+    def prompt_interactive_targets(self):
+        print("\n--- Interactive Pick & Place (Reachable arc: r=[0.166..0.180]m, |y|<=0.078m, min spacing >= 0.075m) ---")
+        print("Enter 'x y' for each color, press Enter for random valid placement, 'r' for full random round, or 'q' to quit.")
+        rand_defaults = {t["color"]: t for t in sample_random_targets()}
+        chosen = []
+        for color in ["red", "green", "blue"]:
+            while True:
+                raw = input(f"  {color} (x y | Enter=auto | r=all random | q=quit): ").strip().lower()
+                if raw in ("q", "quit"):
+                    return None
+                if raw in ("r", "rand", "random"):
+                    return sample_random_targets()
+                if raw == "":
+                    # Pick candidate respecting distance to already-chosen points
+                    ok_pt = None
+                    for _ in range(500):
+                        cand = sample_random_targets()[0]
+                        if all(math.hypot(cand["x"] - c["x"], cand["y"] - c["y"]) >= 0.075 for c in chosen):
+                            ok_pt = {"color": color, "name": f"cylinder_{color}", "x": cand["x"], "y": cand["y"], "z": 0.090}
+                            break
+                    if ok_pt is None:
+                        ok_pt = rand_defaults[color]
+                    chosen.append(ok_pt)
+                    print(f"    -> {color}: ({ok_pt['x']:.3f}, {ok_pt['y']:.3f})")
+                    break
+                parts = raw.replace(",", " ").split()
+                if len(parts) != 2:
+                    print("    Invalid input. Enter two numbers like: 0.16 0.05")
+                    continue
+                try:
+                    x_val, y_val = float(parts[0]), float(parts[1])
+                except ValueError:
+                    print("    Invalid numbers.")
+                    continue
+                if not (0.125 <= x_val <= 0.200 and -0.080 <= y_val <= 0.080):
+                    print("    Warning/Out of table margin: keep x in [0.125, 0.200], y in [-0.080, 0.080].")
+                    continue
+                too_close = [c["color"] for c in chosen if math.hypot(x_val - c["x"], y_val - c["y"]) < 0.070]
+                if too_close:
+                    print(f"    Too close (<0.070m) to {too_close}; pick a farther spot.")
+                    continue
+                chosen.append({"color": color, "name": f"cylinder_{color}", "x": x_val, "y": y_val, "z": 0.090})
+                break
+        return chosen
 
     def run(self):
         self.wait_ready()
+
+        if self.mode == "interactive":
+            round_idx = 0
+            all_summaries = []
+            while rclpy.ok():
+                targets = self.prompt_interactive_targets()
+                if targets is None:
+                    break
+                round_idx += 1
+                res, rw, rs = self.run_targets(targets, teleport_first=True)
+                passed = sum(1 for r in res if r["in_bin"] and r["ok"])
+                self.get_logger().info(
+                    f"INTERACTIVE_ROUND_{round_idx}: {passed}/{len(res)} sorted (wall={rw:.2f}s, sim={rs:.2f}s)"
+                )
+                all_summaries.extend(res)
+            return all_summaries
+
+        if self.mode == "random":
+            rng = random.Random(42)
+            all_summaries = []
+            for r_idx in range(1, self.rounds + 1):
+                targets = sample_random_targets(rng=rng)
+                self.get_logger().info(f"=== RANDOM ROUND {r_idx}/{self.rounds} ===")
+                res, rw, rs = self.run_targets(targets, teleport_first=True)
+                passed = sum(1 for r in res if r["in_bin"] and r["ok"])
+                self.get_logger().info(
+                    f"RANDOM_ROUND_{r_idx}: phys_in_bin={passed}/{len(res)}, wall={rw:.2f}s, sim={rs:.2f}s"
+                )
+                all_summaries.extend(res)
+            return all_summaries
+
+        # Standard / topic mode
         use_builtin = self.get_parameter("use_builtin_targets").value
         if use_builtin:
             targets = list(self.BUILTIN_TARGETS)
@@ -508,42 +918,36 @@ class PickAndPlaceNode(Node):
                 rclpy.spin_once(self, timeout_sec=0.2)
             targets = self.detected_targets or []
 
-        self.populate_scene(targets)
-        self.move_joints(self.READY_JOINTS)
+        res, rw, rs = self.run_targets(targets, teleport_first=False)
+        passed = sum(1 for r in res if r["ok"])
+        phys = sum(1 for r in res if r["ok"] and r["in_bin"])
+        self.get_logger().info(
+            f"PICK_PLACE_COMPLETE: plan_exec={passed}/{len(res)}, phys_in_bin={phys}/{len(res)}, wall={rw:.2f}s, sim={rs:.2f}s"
+        )
+        return res
 
-        summary = []
-        for t in targets:
-            cname = t.get("name", f"cylinder_{t['color']}")
-            self.get_logger().info(f"=== Sorting {t['color']} ({cname}) ===")
-            st = self.run_cycle(t)
-            self._sleep_sim(0.5)
-            gzp = self.gz_poses.get(cname)
-            bx, by = self.BINS[t["color"]]
-            in_bin = False
-            if gzp is not None:
-                in_bin = abs(gzp[0] - bx) <= 0.045 and abs(gzp[1] - by) <= 0.045
-                self.get_logger().info(
-                    f"Gazebo pose {cname}: ({gzp[0]:.4f}, {gzp[1]:.4f}, {gzp[2]:.4f}) "
-                    f"bin=({bx:.3f}, {by:.3f}) in_bin={in_bin}"
-                )
-            else:
-                self.get_logger().warning(f"No bridged Gazebo pose for {cname}")
-            ok = all(st.values())
-            summary.append((t["color"], ok, st, in_bin, gzp))
-            self.get_logger().info(f"Result {t['color']}: ok={ok}, in_bin={in_bin}, stages={st}")
-        return summary
+
+def parse_cli_args():
+    parser = argparse.ArgumentParser(add_help=True)
+    parser.add_argument("--mode", choices=["standard", "random", "interactive"], default=None)
+    parser.add_argument("--speed-profile", choices=["fast", "safe"], default=None)
+    parser.add_argument("--rounds", type=int, default=None)
+    parser.add_argument("--grid-world", action="store_true")
+    args, unknown = parser.parse_known_args()
+    return args
 
 
 def main(args=None):
+    cli = parse_cli_args()
     rclpy.init(args=args)
-    node = PickAndPlaceNode()
+    node = PickAndPlaceNode(
+        cli_mode=cli.mode,
+        cli_speed=cli.speed_profile,
+        cli_rounds=cli.rounds,
+        grid_world=cli.grid_world,
+    )
     try:
-        results = node.run()
-        passed = sum(1 for _, ok, _, _, _ in results if ok)
-        phys_passed = sum(1 for _, ok, _, in_bin, _ in results if ok and in_bin)
-        node.get_logger().info(
-            f"PICK_PLACE_COMPLETE: plan_exec={passed}/{len(results)}, phys_in_bin={phys_passed}/{len(results)}"
-        )
+        node.run()
     finally:
         node.destroy_node()
         rclpy.shutdown()

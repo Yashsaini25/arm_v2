@@ -9,7 +9,9 @@ install(
 )
 
 install(
-  PROGRAMS scripts/pick_and_place_node.py
+  PROGRAMS
+    scripts/pick_and_place_node.py
+    scripts/phase1_benchmark.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
