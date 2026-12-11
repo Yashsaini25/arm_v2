@@ -107,6 +107,41 @@ def make_pose(x: float, y: float, z: float, qx=0.0, qy=0.0, qz=0.0, qw=1.0) -> P
     return p
 
 
+def sample_point_with_clearance(
+    chosen,
+    remaining_count: int = 1,
+    rng=None,
+    r_range=(0.167, 0.179),
+    theta_range=(-0.47, 0.47),
+    min_dist: float = 0.075,
+):
+    rng = rng or random.Random()
+    chosen_xy = [(float(c["x"]), float(c["y"])) for c in chosen]
+    for _ in range(8000):
+        cand_pts = []
+        for _ in range(remaining_count):
+            r = rng.uniform(*r_range)
+            th = rng.uniform(*theta_range)
+            cand_pts.append((r * math.cos(th), r * math.sin(th)))
+        all_pts = chosen_xy + cand_pts
+        ok = True
+        for x, y in cand_pts:
+            if abs(y) > 0.080:
+                ok = False
+                break
+        if ok:
+            for i in range(len(chosen_xy), len(all_pts)):
+                for j in range(i):
+                    if math.hypot(all_pts[i][0] - all_pts[j][0], all_pts[i][1] - all_pts[j][1]) < min_dist:
+                        ok = False
+                        break
+                if not ok:
+                    break
+        if ok:
+            return round(cand_pts[0][0], 4), round(cand_pts[0][1], 4)
+    return None
+
+
 def sample_random_targets(
     rng=None,
     r_range=(0.167, 0.179),
@@ -831,47 +866,60 @@ class PickAndPlaceNode(Node):
         }
 
     def prompt_interactive_targets(self):
-        print("\n--- Interactive Pick & Place (Reachable arc: r=[0.166..0.180]m, |y|<=0.078m, min spacing >= 0.075m) ---")
+        print("\n--- Interactive Pick & Place (Reachable arc: r=[0.165..0.183]m, |y|<=0.080m, min spacing >= 0.075m) ---")
         print("Enter 'x y' for each color, press Enter for random valid placement, 'r' for full random round, or 'q' to quit.")
-        rand_defaults = {t["color"]: t for t in sample_random_targets()}
+        colors = ["red", "green", "blue"]
         chosen = []
-        for color in ["red", "green", "blue"]:
+        for idx, color in enumerate(colors):
+            rem = len(colors) - idx
             while True:
                 raw = input(f"  {color} (x y | Enter=auto | r=all random | q=quit): ").strip().lower()
                 if raw in ("q", "quit"):
                     return None
                 if raw in ("r", "rand", "random"):
-                    return sample_random_targets()
+                    chosen = sample_random_targets()
+                    for t in chosen:
+                        print(f"    -> {t['color']}: ({t['x']:.4f}, {t['y']:.4f})")
+                    return chosen
                 if raw == "":
-                    # Pick candidate respecting distance to already-chosen points
-                    ok_pt = None
-                    for _ in range(500):
-                        cand = sample_random_targets()[0]
-                        if all(math.hypot(cand["x"] - c["x"], cand["y"] - c["y"]) >= 0.075 for c in chosen):
-                            ok_pt = {"color": color, "name": f"cylinder_{color}", "x": cand["x"], "y": cand["y"], "z": 0.090}
-                            break
-                    if ok_pt is None:
-                        ok_pt = rand_defaults[color]
+                    pt = sample_point_with_clearance(chosen, remaining_count=rem, min_dist=0.075)
+                    if pt is None:
+                        print("    Cannot place remaining cylinders with >=0.075m spacing around current picks; type 'r' for fresh random layout.")
+                        continue
+                    ok_pt = {"color": color, "name": f"cylinder_{color}", "x": pt[0], "y": pt[1], "z": 0.090}
                     chosen.append(ok_pt)
-                    print(f"    -> {color}: ({ok_pt['x']:.3f}, {ok_pt['y']:.3f})")
+                    print(f"    -> {color}: ({ok_pt['x']:.4f}, {ok_pt['y']:.4f})")
                     break
                 parts = raw.replace(",", " ").split()
                 if len(parts) != 2:
-                    print("    Invalid input. Enter two numbers like: 0.16 0.05")
+                    print("    Invalid input. Enter two numbers like: 0.168 0.000")
                     continue
                 try:
                     x_val, y_val = float(parts[0]), float(parts[1])
                 except ValueError:
                     print("    Invalid numbers.")
                     continue
-                if not (0.125 <= x_val <= 0.200 and -0.080 <= y_val <= 0.080):
-                    print("    Warning/Out of table margin: keep x in [0.125, 0.200], y in [-0.080, 0.080].")
+                r_val = math.hypot(x_val, y_val)
+                if not (0.165 <= r_val <= 0.183 and abs(y_val) <= 0.080):
+                    print(
+                        f"    Warning: ({x_val:.4f}, {y_val:.4f}) is outside verified reachable arc "
+                        f"(r={r_val:.4f}m, need 0.165..0.183m and |y|<=0.080m). Re-enter or press Enter."
+                    )
                     continue
-                too_close = [c["color"] for c in chosen if math.hypot(x_val - c["x"], y_val - c["y"]) < 0.070]
+                too_close = [
+                    (c["color"], math.hypot(x_val - c["x"], y_val - c["y"]))
+                    for c in chosen
+                    if math.hypot(x_val - c["x"], y_val - c["y"]) < 0.075
+                ]
                 if too_close:
-                    print(f"    Too close (<0.070m) to {too_close}; pick a farther spot.")
+                    msg = ", ".join(f"{cn} ({d:.4f}m)" for cn, d in too_close)
+                    print(f"    Collision clearance violation (<0.075m) with {msg}. Re-enter or press Enter.")
                     continue
-                chosen.append({"color": color, "name": f"cylinder_{color}", "x": x_val, "y": y_val, "z": 0.090})
+                cand = {"color": color, "name": f"cylinder_{color}", "x": x_val, "y": y_val, "z": 0.090}
+                if rem > 1 and sample_point_with_clearance(chosen + [cand], remaining_count=rem - 1, min_dist=0.075) is None:
+                    print("    Warning: this placement leaves insufficient room (>=0.075m) for remaining cylinders. Pick closer to +/-0.075m y or type 'r'.")
+                    continue
+                chosen.append(cand)
                 break
         return chosen
 

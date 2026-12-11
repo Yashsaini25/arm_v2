@@ -1,13 +1,13 @@
 # Session Handoff (`arm_v2_ws`)
 
 ## Last Updated
-2026-12-11 10:36 IST
+2026-12-11 21:15 IST
 
 ## Current Milestone
 **Milestone 3 + Phase 1 Demo Upgrades & Benchmark Suite — DONE** (`fast` profile achieves **4.51x** wall speedup at **1.000 RTF**, **15/15 (100%)** randomized sorting with **`7.63 ± 0.69 mm`** bin placement error, and publication-ready CSV/PNG plots saved under `reports/phase1/`).
 
 ## Last Commit
-`22dfb41` — `feat(bench): add Phase 1 fast speed profile, random/interactive demos, and benchmark suite` (followed by `docs:` update to `PROJECT_STATUS.md` and `HANDOFF.md` on `main`).
+`22dfb41` + Phase 1 polish (`--mode interactive` clearance/range guard + overlaid `workspace_reachability_heatmap.png` & `phase1_metrics_summary.md`).
 
 ## Files Changed
 - `src/arm_moveit_config/config/joint_limits_fast.yaml` & `pilz_cartesian_limits_fast.yaml` — Fast simulation speed limits (`0.85/0.70` scaling, `0.18 m/s`, `0.30 m/s^2`, `0.80 rad/s`), preserving Milestone 3 `safe` defaults untouched

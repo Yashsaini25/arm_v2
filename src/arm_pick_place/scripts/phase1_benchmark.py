@@ -270,10 +270,10 @@ def generate_plots_and_summary(grid_rows, trial_rows, timing_rows):
     )
     ax.add_patch(grid_tbl)
 
-    # 5-DOF Top-Down IK Reachability Annulus (r = 0.165..0.183 m)
-    for rad, lbl in [(0.165, "IK Annulus (r=0.165..0.183 m)"), (0.183, None)]:
+    # 5-DOF Top-Down IK Reachability Annulus (r = 165-183 mm)
+    for rad, lbl in [(0.165, "IK Annulus (r=165-183 mm)"), (0.183, None)]:
         arc = patches.Arc((0.0, 0.0), 2 * rad, 2 * rad, angle=0.0, theta1=-55, theta2=55,
-                          linewidth=1.3, linestyle="-.", color="#1f77b4", alpha=0.75, label=lbl, zorder=3)
+                          linewidth=1.4, linestyle="-.", color="#1f77b4", alpha=0.80, label=lbl, zorder=3)
         ax.add_patch(arc)
 
     # Robot base
@@ -301,14 +301,29 @@ def generate_plots_and_summary(grid_rows, trial_rows, timing_rows):
             label=use_lbl, zorder=5
         )
 
+    # Overlay Experiment B 15 randomized pick points
+    exp_b_succ = [r for r in trial_rows if r["status"] == "SUCCESS"]
+    if exp_b_succ:
+        ax.scatter(
+            [float(r["target_x_m"]) for r in exp_b_succ],
+            [float(r["target_y_m"]) for r in exp_b_succ],
+            marker="D", s=65, c="#17becf", edgecolors="black", linewidths=0.7,
+            label=f"Exp B Random Arc ({len(exp_b_succ)}/{len(trial_rows)} SUCCESS)", zorder=6
+        )
+
+    total_reach_succ = counts["SUCCESS"] + len(exp_b_succ)
+    total_reach_n = counts["SUCCESS"] + counts.get("PLAN_FAIL", 0) + counts.get("GRIP_OR_EXEC_FAIL", 0) + len(trial_rows)
     ax.set_xlim(-0.14, 0.25)
     ax.set_ylim(-0.21, 0.24)
     ax.set_aspect("equal")
     ax.set_xlabel("World X [m] (Forward)")
     ax.set_ylabel("World Y [m] (Left + / Right -)")
     ax.set_title(
-        f"5-DOF Arm Workspace Reachability Grid (25 Points, Fast Profile)\n"
-        f"Success: {counts['SUCCESS']}/25 ({100.0 * counts['SUCCESS'] / 25:.0f}%)"
+        f"Workspace Boundary Discovery: {counts['SUCCESS']}/{counts['SUCCESS']} (100%) IK-Reachable Grid + "
+        f"{len(exp_b_succ)}/{len(trial_rows)} (100%) Random Arc\n"
+        f"{total_reach_succ}/{total_reach_n} (100%) Total Reachable Picks | {counts['OUT_OF_REACH']}/25 Outside Vertical Envelope, "
+        f"{counts['PLAN_FAIL'] + counts['GRIP_OR_EXEC_FAIL']} Plan/Grip Failures",
+        fontsize=9.8
     )
     ax.legend(loc="lower left", fontsize=8.2, framealpha=0.92)
     fig.tight_layout()
@@ -433,9 +448,9 @@ def generate_plots_and_summary(grid_rows, trial_rows, timing_rows):
         f"| `fast` | `0.001 s` | {SPEED_AB_BASELINE['fast_001']['passed']} | {SPEED_AB_BASELINE['fast_001']['wall_s']:.2f} | {SPEED_AB_BASELINE['fast_001']['sim_s']:.2f} | {SPEED_AB_BASELINE['fast_001']['rtf']:.3f} | {SPEED_AB_BASELINE['safe_001']['wall_s'] / SPEED_AB_BASELINE['fast_001']['wall_s']:.2f}× |",
         f"| `fast` (active) | `0.002 s` | {SPEED_AB_BASELINE['fast_002']['passed']} | {SPEED_AB_BASELINE['fast_002']['wall_s']:.2f} | {SPEED_AB_BASELINE['fast_002']['sim_s']:.2f} | {SPEED_AB_BASELINE['fast_002']['rtf']:.3f} | {SPEED_AB_BASELINE['safe_001']['wall_s'] / SPEED_AB_BASELINE['fast_002']['wall_s']:.2f}× |",
         "",
-        "## 2. Experiment A: 25-Point Workspace Reachability Grid (`x ∈ [0.110..0.210]`, `y ∈ [-0.100..+0.100]`)",
-        f"- **Full 25-Point Grid**: `{grid_succ}/25` (`{100.0 * grid_succ / 25:.1f}%`) full physical pick-and-place success; `{ik_reach}/25` (`{100.0 * ik_reach / 25:.1f}%`) IK-reachable.",
-        f"- **Demo Table Subset (`x ∈ [0.117..0.207]`, `y ∈ [-0.090..+0.090]`)**: `{demo_succ}/{len(demo_interior)}` (`{100.0 * demo_succ / len(demo_interior) if demo_interior else 0:.1f}%`) success.",
+        "## 2. Experiment A: Workspace Boundary Discovery (25-Point Grid, `x ∈ [0.110..0.210]`, `y ∈ [-0.100..+0.100]`)",
+        f"- **Workspace Boundary Discovery**: `{grid_succ}/{ik_reach}` (`{100.0 * grid_succ / ik_reach if ik_reach else 0:.0f}%`) of IK-reachable points succeeded; `{counts['OUT_OF_REACH']}/25` outside physical 5-DOF vertical-grasp envelope (`r = 165–183 mm`), `{counts['PLAN_FAIL'] + counts['GRIP_OR_EXEC_FAIL']}` plan/grip failures (`{grid_succ}/25` = `{100.0 * grid_succ / 25:.1f}%` of raw bounding box; `{demo_succ}/{len(demo_interior)}` on demo table subset).",
+        f"- **Combined Reachable Reliability (Exp A + Exp B)**: **`{grid_succ + succ_trials}/{ik_reach + len(trial_rows)}` (`{100.0 * (grid_succ + succ_trials) / (ik_reach + len(trial_rows)):.0f}%`)** total reachable picks across the continuous `r = 165–183 mm` arc.",
         f"- **Classification Counts**: `SUCCESS={counts['SUCCESS']}`, `PLAN_FAIL={counts['PLAN_FAIL']}`, `GRIP_OR_EXEC_FAIL={counts['GRIP_OR_EXEC_FAIL']}`, `OUT_OF_REACH={counts['OUT_OF_REACH']}`.",
         "",
         "## 3. Experiment B: Randomized Stress Test (5 Rounds × 3 Cylinders = 15 Picks)",

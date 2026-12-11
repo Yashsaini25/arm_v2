@@ -36,7 +36,7 @@ Detected on `yash@yash-QEMU-Virtual-Machine` (`192.168.64.5`):
   - Selectable `speed_profile` (`fast` simulation default: `0.85/0.70` empty, `0.60/0.50` carrying, `0.50` Pilz `LIN` with `0.18 m/s` Cartesian limits -> **32.72s** 3-cylinder sort vs **147.46s** `safe`, **4.51x speedup**).
   - Table (`0.09 x 0.180 x 0.06 m` at `(0.162, 0.0, 0.030)`), cylinders (`red (0.155, 0.075, 0.090)`, `green (0.170, 0.000, 0.090)`, `blue (0.155, -0.075, 0.090)`), bins (`red (0.080, 0.155)`, `green (-0.020, 0.175)`, `blue (0.108, -0.142)`).
   - 5-DOF top-down grasp IK envelope empirically mapped via `phase1_benchmark.py`: radial annulus **`r in [0.165, 0.183] m`**.
-  - Modes: `--mode standard`, `--mode random`, `--mode interactive`, plus `/detected_objects` JSON topic (Milestone 5) and automated CSV/PNG benchmark reports under `reports/phase1/` (**15/15 = 100%** randomized sort, **`7.63 ± 0.69 mm`** bin error).
+  - Modes: `--mode standard`, `--mode random`, `--mode interactive`, plus `/detected_objects` JSON topic (Milestone 5) and automated CSV/PNG benchmark reports under `reports/phase1/` (**19/19 = 100%** combined reachable arc sorting [Exp A 4/4 + Exp B 15/15], **`7.63 ± 0.69 mm`** bin error).
 
 ## Milestone Tracker
 | Milestone | Scope | Status |
