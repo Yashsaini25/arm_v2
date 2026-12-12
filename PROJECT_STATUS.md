@@ -1,7 +1,7 @@
 # Project Status: Autonomous 5-DOF + 1-Gripper Pick-and-Place Arm (`arm_v2_ws`)
 
 ## Project Goal
-Build an autonomous 5-DOF + 1-gripper robotic arm system that sorts 2–3 colored cylinders into color-matching bins using the pipeline:
+Build an autonomous 5-DOF + 1-gripper robotic arm system that sorts 2–6 colored cylinders into color-matching bins using the pipeline:
 **Overhead Camera → MoveIt 2 → ESP32 → Servos**
 
 ## Hardware Stack
@@ -28,22 +28,23 @@ Detected on `yash@yash-QEMU-Virtual-Machine` (`192.168.64.5`):
 - **Inertial Model**: Realistic PLA + servo masses totaling `0.475 kg` moving arm (`base_link=0.250 kg` fixed) with positive-definite diagonal inertias.
 - **Gripper Kinematics**: 1-DOF actuation via `gripper_joint_1` (`[-1.2, 0.0]` rad) with `<mimic>` tags in both URDF and `ros2_control.xacro` (`mimic` + `multiplier` params) on the 5 follower joints.
 - **MoveIt 2 Config (`src/arm_moveit_config`)**:
-  - `arm` group (`base_link` -> `grasp_contact`), `gripper` group (`gripper_joint_1`), `hand` end effector (`ready`: `[0.42, -0.30, 0.40, -1.20, 0.40]`; gripper `open: -0.05` [`~54 mm` gap], `closed: -0.80` [`~23 mm` gap]).
-  - `pick_ik/PickIkPlugin` (`mode: global`, `position_scale: 1.0`, `rotation_scale: 0.25`, `position_threshold: 0.004`, `orientation_threshold: 0.30`, `gd_step_size: 0.001`, `memetic_gd_max_time: 0.03`, `stop_optimization_on_valid_solution: true`, `kinematics_solver_timeout: 0.3`).
-  - Dual planning pipelines: `ompl` (`RRTConnectkConfigDefault`) + `pilz_industrial_motion_planner` (`PTP` / `LIN`) with `pilz_cartesian_limits.yaml` (`max_trans_vel: 0.05`, `max_trans_acc: 0.05`, `max_rot_vel: 0.25`) and `joint_limits.yaml` (`max_velocity: 1.2`, `max_acceleration: 6.0`, scaling `0.30`/`0.25`).
-- **Gazebo Pick-and-Place (`src/arm_pick_place`, Option 1 Unified Flat Workcell)**:
-  - `gz sim 10.5.0` with `dartsim` (`gz-physics-dartsim-plugin`, `2 ms` step at `0.997-1.000` RTF) and `gz_ros2_control` software mimic actuation + physical friction gripping (`mu=1.5`).
-  - Unified flat `0.55 x 0.48 x 0.010 m` `workcell_baseplate` centered at `(0.095, 0.0, 0.005)` (`z_top = 0.010 m`); `world_joint` lowered to `z = 0.010 m` so `base_link`, all 3 cylinders (`z_center = 0.040 m`), and all 3 outer-wing bins (`z_base = 0.010 m`) sit flush on one gridded mat (`workcell_mat.png` + `/workcell_markers` RViz `MarkerArray`).
-  - Selectable `speed_profile` (`fast` simulation default -> **31.95s** 3-cylinder flat sort vs **147.46s** `safe`, **4.62x speedup**).
-  - Expanded Active Pickup Zone via smooth radial pitch (`+10°` at `125 mm` -> `0°` at `>=190 mm`): **`r in [0.125, 0.200] m`**, **`theta in [-24°, +36°]`** (**`127.6 cm²`**, **`4.32x`** vs old `29.5 cm²` pedestal); outer-wing bins: `red (0.102, -0.148)`, `green (0.040, +0.172)`, `blue (-0.064, +0.167)`.
-  - Modes: `--mode standard`, `--mode random`, `--mode interactive` (`>= 0.075 m` spacing + arc bounds), `/detected_objects` (Milestone 5), and Phase 1 CSV/PNG reports (`reports/phase1/`: Exp A `17/25` [`89%` IK-reachable], Exp B **`15/15 = 100%`** in `10.34s/pick`, **`11.30 ± 7.33 mm`** bin error).
+  - `arm` group (`base_link` -> `grasp_contact`), `gripper` group (`gripper_joint_1`), `hand` end effector (`ready`: `[0.42, -0.30, 0.40, -1.20, 0.40]`; node `GRIPPER_OPEN = 0.00`, `GRIPPER_CLOSED = -0.80`).
+  - `pick_ik/PickIkPlugin` (`mode: global`, `position_scale: 1.0`, `rotation_scale: 0.25`, `position_threshold: 0.004`, `orientation_threshold: 0.30`, `gd_step_size: 0.001`, `memetic_gd_max_time: 0.03`, `stop_optimization_on_valid_solution: true`, `kinematics_solver_timeout: 0.3`) with 3 multi-seed IK starts.
+  - Dual planning pipelines: `ompl` (`RRTConnectkConfigDefault`) + `pilz_industrial_motion_planner` (`PTP` / `LIN`) with `pilz_cartesian_limits_fast.yaml` (`max_trans_vel: 0.18`, `max_trans_acc: 0.30`, `max_rot_vel: 0.80`) and `joint_limits_fast.yaml` for simulation (`fast` default), keeping conservative `joint_limits.yaml` / `pilz_cartesian_limits.yaml` (`safe` profile) for hardware.
+- **Gazebo Pick-and-Place (`src/arm_pick_place`, Option 2 Expanded Workspace + Progressive Pitch)**:
+  - `gz sim 10.5.0` with `dartsim` (`gz-physics-dartsim-plugin`, `2 ms` step at `1.000` RTF) and `gz_ros2_control` software mimic actuation + physical friction gripping (`mu=1.5`).
+  - Unified flat `0.62 × 0.60 × 0.010 m` `workcell_baseplate` centered at `(0.130, 0.0, 0.005)` (`z_top = 0.010 m`); `world_joint` seated flush at `z = 0.010 m`; gridded `2480 × 2400 px` `workcell_mat.png` + `/workcell_markers` RViz `MarkerArray`.
+  - **Compact Left-Wing Bin Cluster** (`76 × 76 × 55 mm`, `64 × 64 mm` inner cavity): `bin_red=(0.036, 0.228)`, `bin_green=(-0.008, 0.145)`, `bin_blue=(-0.056, 0.228)`. Clustering all 3 bins on the left wing (`+80°..+102°`) clears the right side completely.
+  - **Progressive Radial Pitch + Axis-Aligned `Pilz LIN`**: `+10°` at `r <= 0.125 m` → `0°` at `0.185 m` → `-10°` at `r >= 0.260 m` (vertical backoff `0.055 m` at `z_grasp=0.045 m` for `r <= 0.185 m`; wrist-axis `R_target @ [0, +1, 0]` backoff `0.062 m` at `z_grasp=0.047 m` for `r > 0.185 m`). Multi-object sorting orders picks by **ascending `r`**, with dual `±15 mm` diagonal bin slots for `--count 6`.
+  - **Expanded Active Pickup Zone**: **`r ∈ [0.125, 0.260] m`**, **`theta ∈ [-50°, +50°]`** (`100°` sweep -> **`453.6 cm²`**, **`15.37×`** vs `29.5 cm²` Pedestal / **`3.55×`** vs `127.6 cm²` Option 1).
+  - **Modes**: `--mode standard`, `--mode random`, `--mode interactive` (`--count 3|6`, `>= 0.075 m` spacing), `/detected_objects` (Milestone 5), and Phase 1 CSV/PNG reports (`reports/phase1/`: Exp A `21/21` IK-reachable [`100%`], Exp B **`15/15` (`100%`, `5.77 ± 2.70 mm`)**, Exp C 6-cylinder **`12/12` (`100%`, `6.15 ± 3.92 mm`)**; **`48/48 = 100%`** combined).
 
 ## Milestone Tracker
 | Milestone | Scope | Status |
 | :--- | :--- | :--- |
 | **Milestone 1** | `arm_description` modular Xacro, primitive collisions, 1-DOF mimic gripper, RViz verification | **DONE** |
 | **Milestone 2** | MoveIt 2 5-DOF configuration (`arm_moveit_config`, SRDF, `pick_ik`, OMPL + Pilz, `ros2_control`) | **DONE** (5/5 OMPL & 5/5 Pilz `LIN` verified headless; interactive RViz marker test ready for GUI) |
-| **Milestone 3** | Gazebo (`gz sim 10.5.0`) staged pick-and-place simulation & `ros2_control` | **DONE** (Option 1 flush flat workcell: `4.32x` area [`127.6 cm²`], `4.62x` speed [`31.95s`], `15/15` random stress) |
+| **Milestone 3** | Gazebo (`gz sim 10.5.0`) staged pick-and-place simulation & `ros2_control` | **DONE** (Option 2 expanded workcell: `453.6 cm²` [`15.37×`], `48/48 = 100%` across grid/random/6-cyl, `47.97s` standard) |
 | **Milestone 4** | ESP32 hardware bridge & joint-to-servo calibration | **PENDING** |
 | **Milestone 5** | Overhead camera homography & colored cylinder pose detection | **PENDING** |
 | **Milestone 6** | Full end-to-end integration (Camera → MoveIt 2 → ESP32/Gazebo sorting) | **PENDING** |

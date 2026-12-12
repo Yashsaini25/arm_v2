@@ -14,6 +14,7 @@ install(
     scripts/phase1_benchmark.py
     scripts/generate_workcell_mat.py
     scripts/scan_flat_workspace.py
+    scripts/scan_option2_envelope.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

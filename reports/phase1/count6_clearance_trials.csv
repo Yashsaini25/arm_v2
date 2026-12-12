@@ -1,0 +1,13 @@
+pick_id,round,layout,color,name,target_x_m,target_y_m,bin_x_m,bin_y_m,slot_x_m,slot_y_m,landed_x_m,landed_y_m,landed_z_m,err_mm,status,in_bin,cycle_wall_s,cycle_sim_s,round_wall_s
+1,1,2row_canonical,red,cylinder_red,0.1300,-0.0800,0.0360,0.2280,0.0210,0.2130,0.0184,0.2182,0.0500,5.82,SUCCESS,True,22.39,22.39,119.05
+2,1,2row_canonical,green,cylinder_green,0.1550,0.0050,-0.0080,0.1450,-0.0230,0.1300,-0.0258,0.1264,0.0500,4.51,SUCCESS,True,23.48,23.48,119.05
+3,1,2row_canonical,blue,cylinder_blue,0.1350,0.0850,-0.0560,0.2280,-0.0710,0.2130,-0.0732,0.2090,0.0500,4.52,SUCCESS,True,20.76,20.76,119.05
+4,1,2row_canonical,red,cylinder_red_2,0.1950,-0.1450,0.0360,0.2280,0.0510,0.2430,0.0478,0.2462,0.0500,4.52,SUCCESS,True,18.40,18.40,119.05
+5,1,2row_canonical,green,cylinder_green_2,0.2400,-0.0400,-0.0080,0.1450,0.0070,0.1600,0.0052,0.1633,0.0500,3.77,SUCCESS,True,16.76,16.76,119.05
+6,1,2row_canonical,blue,cylinder_blue_2,0.2150,0.1150,-0.0560,0.2280,-0.0410,0.2430,-0.0446,0.2467,0.0500,5.17,SUCCESS,True,17.18,17.18,119.05
+7,2,random_6cyl,blue,cylinder_blue_2,0.1252,0.0590,-0.0560,0.2280,-0.0710,0.2130,-0.0741,0.2104,0.0500,4.01,SUCCESS,True,23.92,23.92,116.20
+8,2,random_6cyl,blue,cylinder_blue,0.1374,-0.0424,-0.0560,0.2280,-0.0410,0.2430,-0.0435,0.2378,0.0500,5.74,SUCCESS,True,21.32,21.32,116.20
+9,2,random_6cyl,red,cylinder_red_2,0.2129,-0.0561,0.0360,0.2280,0.0210,0.2130,0.0193,0.2204,0.0500,7.59,SUCCESS,True,16.58,16.58,116.20
+10,2,random_6cyl,red,cylinder_red,0.1685,0.1442,0.0360,0.2280,0.0510,0.2430,0.0508,0.2459,0.0500,2.90,SUCCESS,True,16.52,16.52,116.20
+11,2,random_6cyl,green,cylinder_green_2,0.1910,-0.1343,-0.0080,0.1450,-0.0230,0.1300,-0.0270,0.1355,0.0500,6.78,SUCCESS,True,20.80,20.80,116.20
+12,2,random_6cyl,green,cylinder_green,0.2383,0.0306,-0.0080,0.1450,0.0070,0.1600,-0.0005,0.1431,0.0507,18.49,SUCCESS,True,16.87,16.87,116.20
