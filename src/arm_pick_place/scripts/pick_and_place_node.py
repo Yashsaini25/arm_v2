@@ -5,13 +5,10 @@ import math
 import random
 import subprocess
 import time
+
 import numpy as np
-
 import rclpy
-from rclpy.action import ActionClient
-from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-
+from action_msgs.msg import GoalStatus
 from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import Point, Pose, PoseStamped
 from moveit_msgs.action import MoveGroup
@@ -28,6 +25,9 @@ from moveit_msgs.msg import (
     PositionConstraint,
 )
 from moveit_msgs.srv import ApplyPlanningScene, GetPlanningScene, GetPositionIK
+from rclpy.action import ActionClient
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from shape_msgs.msg import SolidPrimitive
 from std_msgs.msg import ColorRGBA, String
 from trajectory_msgs.msg import JointTrajectoryPoint
@@ -41,13 +41,28 @@ R_TOPDOWN_REF = np.array([
 ], dtype=float)
 REF_AZIMUTH = 0.133362
 
-# Flat workcell geometry (top surface z = 0.010 m)
+# Flat workcell geometry (top surface z = 0.010 m), Option 2 expanded workspace
 BASEPLATE_Z = 0.010
-WORKCELL_DIMS = [0.550, 0.480, 0.010]
-WORKCELL_CENTER = (0.095, 0.000, 0.005)
-R_MIN, R_MAX = 0.125, 0.200
-TH_MIN_DEG, TH_MAX_DEG = -24.0, 36.0
+WORKCELL_DIMS = [0.620, 0.600, 0.010]
+WORKCELL_CENTER = (0.130, 0.000, 0.005)
+R_MIN, R_MAX = 0.125, 0.260
+TH_MIN_DEG, TH_MAX_DEG = -50.0, 50.0
 CYL_Z_CENTER = 0.040
+
+ALL_CYL_MODELS = [
+    ("red", "cylinder_red"),
+    ("green", "cylinder_green"),
+    ("blue", "cylinder_blue"),
+    ("red", "cylinder_red_2"),
+    ("green", "cylinder_green_2"),
+    ("blue", "cylinder_blue_2"),
+]
+
+PARKED_SECONDARY = [
+    ("cylinder_red_2", -0.140, -0.220, CYL_Z_CENTER),
+    ("cylinder_green_2", -0.140, -0.175, CYL_Z_CENTER),
+    ("cylinder_blue_2", -0.140, -0.130, CYL_Z_CENTER),
+]
 
 SPEED_PROFILES = {
     "safe": {
@@ -64,9 +79,9 @@ SPEED_PROFILES = {
     "fast": {
         "ompl_empty": (0.85, 0.70),
         "ompl_carry": (0.60, 0.50),
-        "lin_empty": (0.50, 0.50),
-        "lin_carry": (0.48, 0.48),
-        "lin_fallback": (0.35, 0.35),
+        "lin_empty": (0.38, 0.35),
+        "lin_carry": (0.40, 0.35),
+        "lin_fallback": (0.10, 0.08),
         "ready": (0.85, 0.70),
         "gripper_dur": 0.45,
         "gripper_settle": 0.12,
@@ -76,12 +91,13 @@ SPEED_PROFILES = {
 
 
 def pitch_for_radius(r: float) -> float:
-    """Adaptive radial wrist pitch (+10 deg at r<=0.125 m to 0 deg at r>=0.190 m)."""
-    if r >= 0.190:
-        return 0.0
+    """Progressive radial wrist pitch: +10 deg at r<=0.125 m -> 0 deg at 0.185 m -> -10 deg at r>=0.260 m."""
     if r <= 0.125:
         return 10.0
-    return 10.0 * (0.190 - r) / (0.190 - 0.125)
+    if r <= 0.185:
+        return 10.0 * (0.185 - r) / (0.185 - 0.125)
+    t = min(1.0, (r - 0.185) / (0.260 - 0.185))
+    return -10.0 * t
 
 
 def mat_to_quat(R: np.ndarray):
@@ -110,10 +126,10 @@ def mat_to_quat(R: np.ndarray):
         x = (R[0, 2] + R[2, 0]) / s
         y = (R[1, 2] + R[2, 1]) / s
         z = 0.25 * s
-    return (x, y, z, w)
+    return (float(x), float(y), float(z), float(w))
 
 
-def make_pose(x: float, y: float, z: float, qx=0.0, qy=0.0, qz=0.0, qw=1.0) -> Pose:
+def make_pose(x, y, z, qx=0.0, qy=0.0, qz=0.0, qw=1.0) -> Pose:
     p = Pose()
     p.position.x = float(x)
     p.position.y = float(y)
@@ -132,19 +148,22 @@ def in_active_pickup_zone(x: float, y: float) -> bool:
 
 
 def sample_point_with_clearance(
-    chosen,
+    chosen_xy,
     remaining_count: int = 1,
     rng=None,
-    r_range=(0.127, 0.196),
-    theta_range=(math.radians(-22.0), math.radians(34.0)),
+    r_range=(0.130, 0.255),
+    theta_range=(math.radians(-48.0), math.radians(48.0)),
     min_dist: float = 0.075,
+    max_tries: int = 5000,
 ):
+    """Sample a random valid point inside the active pickup zone that keeps >= min_dist from all chosen points
+    AND leaves enough room to place any remaining cylinders with >= min_dist."""
     rng = rng or random.Random()
-    chosen_xy = [(float(c["x"]), float(c["y"])) for c in chosen]
-    for _ in range(8000):
+    if isinstance(chosen_xy, list) and chosen_xy and isinstance(chosen_xy[0], dict):
+        chosen_xy = [(c["x"], c["y"]) for c in chosen_xy]
+    for _ in range(max_tries):
         cand_pts = []
-        for _ in range(remaining_count):
-            # Sample area-uniformly in polar sector: sqrt(u) for uniform radial area density
+        for _k in range(max(1, remaining_count)):
             u = rng.random()
             r = math.sqrt(r_range[0] ** 2 + u * (r_range[1] ** 2 - r_range[0] ** 2))
             th = rng.uniform(*theta_range)
@@ -165,18 +184,21 @@ def sample_point_with_clearance(
 
 def sample_random_targets(
     rng=None,
-    r_range=(0.127, 0.196),
-    theta_range=(math.radians(-22.0), math.radians(34.0)),
+    count: int = 3,
+    r_range=(0.130, 0.255),
+    theta_range=(math.radians(-48.0), math.radians(48.0)),
     min_dist=0.075,
     z=CYL_Z_CENTER,
 ):
     rng = rng or random.Random()
-    colors = ["red", "green", "blue"]
-    for _ in range(8000):
-        c_order = colors[:]
-        rng.shuffle(c_order)
+    if count not in (3, 6):
+        raise ValueError(f"Supported cylinder count is 3 or 6 (got {count})")
+    models = ALL_CYL_MODELS[:count]
+    for _ in range(12000):
+        order = models[:]
+        rng.shuffle(order)
         pts = []
-        for _ in colors:
+        for _m in order:
             u = rng.random()
             r = math.sqrt(r_range[0] ** 2 + u * (r_range[1] ** 2 - r_range[0] ** 2))
             th = rng.uniform(*theta_range)
@@ -191,10 +213,10 @@ def sample_random_targets(
                 break
         if ok:
             return [
-                {"color": c, "name": f"cylinder_{c}", "x": round(x, 4), "y": round(y, 4), "z": z}
-                for c, (x, y) in zip(c_order, pts)
+                {"color": c, "name": cname, "x": round(x, 4), "y": round(y, 4), "z": z}
+                for (c, cname), (x, y) in zip(order, pts)
             ]
-    raise RuntimeError("Failed to sample 3 non-overlapping reachable workcell positions")
+    raise RuntimeError(f"Failed to sample {count} non-overlapping reachable workcell positions")
 
 
 def set_gazebo_pose(world_name: str, model_name: str, x: float, y: float, z: float) -> bool:
@@ -218,7 +240,7 @@ def set_gazebo_pose(world_name: str, model_name: str, x: float, y: float, z: flo
 
 
 class PickAndPlaceNode(Node):
-    GRIPPER_OPEN = -0.05     # ~54 mm inner gap
+    GRIPPER_OPEN = 0.00      # max open (~60 mm inner gap)
     GRIPPER_CLOSED = -0.80   # ~23 mm inner gap (pinches 26 mm cylinder)
 
     ARM_JOINTS = ["joint_1", "joint_2", "joint_3", "joint_4", "joint_5"]
@@ -230,25 +252,35 @@ class PickAndPlaceNode(Node):
         "joint_5": 0.40,
     }
 
-    # Outer-wing bins flush on z = 0.010 m workcell sheet
+    # Compact 7.6 x 7.6 cm left-wing bin cluster flush on z = 0.010 m workcell sheet
     BINS = {
-        "red": (0.102, -0.148),
-        "green": (0.040, 0.172),
-        "blue": (-0.064, 0.167),
+        "red": (0.036, 0.228),
+        "green": (-0.008, 0.145),
+        "blue": (-0.056, 0.228),
     }
 
     BUILTIN_TARGETS = [
-        {"color": "red", "name": "cylinder_red", "x": 0.142, "y": 0.082, "z": CYL_Z_CENTER},
-        {"color": "green", "name": "cylinder_green", "x": 0.165, "y": 0.000, "z": CYL_Z_CENTER},
-        {"color": "blue", "name": "cylinder_blue", "x": 0.155, "y": -0.062, "z": CYL_Z_CENTER},
+        {"color": "red", "name": "cylinder_red", "x": 0.165, "y": -0.090, "z": CYL_Z_CENTER},
+        {"color": "green", "name": "cylinder_green", "x": 0.235, "y": 0.000, "z": CYL_Z_CENTER},
+        {"color": "blue", "name": "cylinder_blue", "x": 0.175, "y": 0.095, "z": CYL_Z_CENTER},
     ]
 
-    def __init__(self, cli_mode=None, cli_speed=None, cli_rounds=None, grid_world=False):
+    BUILTIN_TARGETS_6 = [
+        {"color": "red", "name": "cylinder_red", "x": 0.130, "y": -0.080, "z": CYL_Z_CENTER},
+        {"color": "green", "name": "cylinder_green", "x": 0.155, "y": 0.005, "z": CYL_Z_CENTER},
+        {"color": "blue", "name": "cylinder_blue", "x": 0.135, "y": 0.085, "z": CYL_Z_CENTER},
+        {"color": "red", "name": "cylinder_red_2", "x": 0.195, "y": -0.145, "z": CYL_Z_CENTER},
+        {"color": "green", "name": "cylinder_green_2", "x": 0.240, "y": -0.040, "z": CYL_Z_CENTER},
+        {"color": "blue", "name": "cylinder_blue_2", "x": 0.215, "y": 0.115, "z": CYL_Z_CENTER},
+    ]
+
+    def __init__(self, cli_mode=None, cli_speed=None, cli_rounds=None, cli_count=None, grid_world=False):
         super().__init__("pick_and_place_node")
         self.declare_parameter("use_builtin_targets", True)
         self.declare_parameter("mode", cli_mode or "standard")
         self.declare_parameter("speed_profile", cli_speed or "fast")
         self.declare_parameter("rounds", int(cli_rounds or 1))
+        self.declare_parameter("count", int(cli_count or 3))
         self.declare_parameter("world_name", "pick_place_world")
         self.declare_parameter("grid_world", bool(grid_world))
 
@@ -260,6 +292,9 @@ class PickAndPlaceNode(Node):
             raise ValueError(f"Unknown speed_profile '{self.speed_profile_name}'")
         self.sp = SPEED_PROFILES[self.speed_profile_name]
         self.rounds = int(cli_rounds or self.get_parameter("rounds").value)
+        self.count = int(cli_count or self.get_parameter("count").value)
+        if self.count not in (3, 6):
+            raise ValueError(f"Unsupported count '{self.count}' (use 3 or 6)")
         self.world_name = str(self.get_parameter("world_name").value)
         self.grid_world = bool(grid_world or self.get_parameter("grid_world").value)
 
@@ -281,7 +316,7 @@ class PickAndPlaceNode(Node):
         self.detected_targets = None
         self.create_subscription(String, "/detected_objects", self._detected_cb, 10)
         self.gz_poses = {}
-        for cname in ["cylinder_red", "cylinder_green", "cylinder_blue"]:
+        for _, cname in ALL_CYL_MODELS:
             self.create_subscription(
                 PoseStamped,
                 f"/model/{cname}/pose",
@@ -293,7 +328,7 @@ class PickAndPlaceNode(Node):
         self.R_ref = U @ Vt
         self.publish_workcell_markers()
         self.get_logger().info(
-            f"Initialized PickAndPlaceNode (mode={self.mode}, speed_profile={self.speed_profile_name}, grid_world={self.grid_world})"
+            f"Initialized PickAndPlaceNode (mode={self.mode}, speed_profile={self.speed_profile_name}, count={self.count}, grid_world={self.grid_world})"
         )
 
     def publish_workcell_markers(self):
@@ -301,7 +336,7 @@ class PickAndPlaceNode(Node):
         stamp = self.get_clock().now().to_msg()
         z_draw = BASEPLATE_Z + 0.0015
 
-        # 1. Board outer perimeter
+        # 1. Board outer perimeter (0.62 x 0.60 m centered at 0.130, 0.0)
         border = Marker()
         border.header.frame_id = "world"
         border.header.stamp = stamp
@@ -311,8 +346,8 @@ class PickAndPlaceNode(Node):
         border.action = Marker.ADD
         border.scale.x = 0.003
         border.color = ColorRGBA(r=0.35, g=0.45, b=0.52, a=0.9)
-        bx0, bx1 = -0.180, 0.370
-        by0, by1 = -0.240, 0.240
+        bx0, bx1 = -0.180, 0.440
+        by0, by1 = -0.300, 0.300
         for px, py in [(bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1), (bx0, by0)]:
             border.points.append(Point(x=px, y=py, z=z_draw))
         ma.markers.append(border)
@@ -340,7 +375,7 @@ class PickAndPlaceNode(Node):
         outline.scale.x = 0.003
         outline.color = ColorRGBA(r=0.0, g=0.45, b=0.40, a=0.95)
 
-        segs = 36
+        segs = 48
         thetas = [math.radians(TH_MIN_DEG + (TH_MAX_DEG - TH_MIN_DEG) * i / segs) for i in range(segs + 1)]
         for i in range(segs):
             t0, t1 = thetas[i], thetas[i + 1]
@@ -357,7 +392,7 @@ class PickAndPlaceNode(Node):
         outline.points.append(Point(x=R_MAX * math.cos(thetas[0]), y=R_MAX * math.sin(thetas[0]), z=z_draw + 0.0005))
         ma.markers.extend([fill, outline])
 
-        # 3. Color-coded outer-wing bin footprints
+        # 3. Color-coded compact left-wing bin footprints (7.6 x 7.6 cm)
         bin_colors = {
             "red": ColorRGBA(r=0.85, g=0.15, b=0.15, a=0.9),
             "green": ColorRGBA(r=0.15, g=0.70, b=0.25, a=0.9),
@@ -375,7 +410,7 @@ class PickAndPlaceNode(Node):
             bm.action = Marker.ADD
             bm.scale.x = 0.003
             bm.color = bin_colors[cname]
-            for dx, dy in [(-0.045, -0.045), (0.045, -0.045), (0.045, 0.045), (-0.045, 0.045), (-0.045, -0.045)]:
+            for dx, dy in [(-0.038, -0.038), (0.038, -0.038), (0.038, 0.038), (-0.038, 0.038), (-0.038, -0.038)]:
                 bm.points.append(Point(x=bx + dx, y=by + dy, z=z_draw + 0.0005))
             ma.markers.append(bm)
 
@@ -404,7 +439,7 @@ class PickAndPlaceNode(Node):
         assert self.get_scene_cli.wait_for_service(timeout_sec=timeout_sec), "/get_planning_scene unavailable"
         assert self.ik_cli.wait_for_service(timeout_sec=timeout_sec), "/compute_ik unavailable"
 
-    def _radial_quat(self, x: float, y: float):
+    def _frame_for(self, x: float, y: float):
         az = math.atan2(y, x)
         r = math.hypot(x, y)
         pitch_deg = pitch_for_radius(r)
@@ -416,7 +451,28 @@ class PickAndPlaceNode(Node):
         Ry = np.array([[cp, 0.0, sp], [0.0, 1.0, 0.0], [-sp, 0.0, cp]])
         ca, sa = math.cos(az), math.sin(az)
         R_az = np.array([[ca, -sa, 0.0], [sa, ca, 0.0], [0.0, 0.0, 1.0]])
-        return mat_to_quat((R_az @ Ry @ R_az.T) @ (Rz @ self.R_ref))
+        R_target = (R_az @ Ry @ R_az.T) @ (Rz @ self.R_ref)
+        if r <= 0.185:
+            bdir = np.array([0.0, 0.0, 1.0])
+        else:
+            bdir = R_target @ np.array([0.0, 1.0, 0.0])
+            bdir = bdir / np.linalg.norm(bdir)
+        return R_target, mat_to_quat(R_target), bdir
+
+    def _radial_quat(self, x: float, y: float):
+        return self._frame_for(x, y)[1]
+
+    def _grasp_z_and_backoff(self, x: float, y: float, z_center: float):
+        if math.hypot(x, y) > 0.185:
+            return z_center + 0.007, 0.062
+        return z_center + 0.005, 0.055
+
+    def _pregrasp_for(self, x: float, y: float, z_grasp: float, backoff_m: float = 0.055):
+        _, quat, bdir = self._frame_for(x, y)
+        px = x + backoff_m * bdir[0]
+        py = y + backoff_m * bdir[1]
+        pz = z_grasp + backoff_m * bdir[2]
+        return px, py, pz, quat, bdir
 
     def _apply_scene(self, scene: PlanningScene) -> bool:
         req = ApplyPlanningScene.Request()
@@ -426,9 +482,29 @@ class PickAndPlaceNode(Node):
         res = fut.result()
         return bool(res and res.success)
 
+    def _existing_world_objects(self):
+        greq = GetPlanningScene.Request()
+        greq.components.components = greq.components.WORLD_OBJECT_NAMES
+        gfut = self.get_scene_cli.call_async(greq)
+        rclpy.spin_until_future_complete(self, gfut, timeout_sec=10.0)
+        res = gfut.result()
+        if not res:
+            return []
+        return [co.id for co in res.scene.world.collision_objects]
+
     def populate_scene(self, targets):
         scene = PlanningScene()
         scene.is_diff = True
+
+        existing = set(self._existing_world_objects())
+        active_ids = {t.get("name", f"cylinder_{t['color']}") for t in targets}
+        for _, cname in ALL_CYL_MODELS:
+            if cname in existing and cname not in active_ids:
+                rm = CollisionObject()
+                rm.header.frame_id = "world"
+                rm.id = cname
+                rm.operation = CollisionObject.REMOVE
+                scene.world.collision_objects.append(rm)
 
         bp = CollisionObject()
         bp.header.frame_id = "world"
@@ -438,19 +514,18 @@ class PickAndPlaceNode(Node):
         bp.primitive_poses.append(make_pose(*WORKCELL_CENTER))
         scene.world.collision_objects.append(bp)
 
-        bins_to_add = {"green": self.BINS["green"]} if self.grid_world else self.BINS
-        for color, (bx, by) in bins_to_add.items():
+        for color, (bx, by) in self.BINS.items():
             bobj = CollisionObject()
             bobj.header.frame_id = "world"
             bobj.id = f"bin_{color}"
             bobj.operation = CollisionObject.ADD
-            # Bins rest flush on z = 0.010 m (floor center 0.0175, wall center 0.0475)
+            # Compact 7.6 x 7.6 cm bins flush on z = 0.010 m (floor 0.010..0.020, walls up to 0.065 m)
             parts = [
-                ([0.09, 0.09, 0.015], (bx, by, 0.0175)),
-                ([0.008, 0.09, 0.045], (bx + 0.041, by, 0.0475)),
-                ([0.008, 0.09, 0.045], (bx - 0.041, by, 0.0475)),
-                ([0.074, 0.008, 0.045], (bx, by + 0.041, 0.0475)),
-                ([0.074, 0.008, 0.045], (bx, by - 0.041, 0.0475)),
+                ([0.076, 0.076, 0.010], (bx, by, 0.015)),
+                ([0.006, 0.076, 0.045], (bx + 0.035, by, 0.0425)),
+                ([0.006, 0.076, 0.045], (bx - 0.035, by, 0.0425)),
+                ([0.064, 0.006, 0.045], (bx, by + 0.035, 0.0425)),
+                ([0.064, 0.006, 0.045], (bx, by - 0.035, 0.0425)),
             ]
             for bdims, (px, py, pz) in parts:
                 bobj.primitives.append(SolidPrimitive(type=SolidPrimitive.BOX, dimensions=bdims))
@@ -520,10 +595,6 @@ class PickAndPlaceNode(Node):
         aco.link_name = "grasp_contact"
         aco.object.id = obj_id
         aco.object.operation = CollisionObject.REMOVE
-        scene = PlanningScene()
-        scene.is_diff = True
-        scene.robot_state.is_diff = True
-        scene.robot_state.attached_collision_objects.append(aco)
 
         cobj = CollisionObject()
         cobj.header.frame_id = "world"
@@ -531,6 +602,11 @@ class PickAndPlaceNode(Node):
         cobj.operation = CollisionObject.ADD
         cobj.primitives.append(SolidPrimitive(type=SolidPrimitive.CYLINDER, dimensions=[0.060, 0.013]))
         cobj.primitive_poses.append(make_pose(x, y, z))
+
+        scene = PlanningScene()
+        scene.is_diff = True
+        scene.robot_state.is_diff = True
+        scene.robot_state.attached_collision_objects.append(aco)
         scene.world.collision_objects.append(cobj)
         return self._apply_scene(scene)
 
@@ -538,26 +614,23 @@ class PickAndPlaceNode(Node):
         if sec <= 0.0:
             return
         t0 = self._now_sim()
-        end_w = time.monotonic() + max(sec * 3.0, sec + 0.5)
-        while rclpy.ok() and time.monotonic() < end_w:
+        deadline_wall = time.monotonic() + max(sec * 8.0, 2.0)
+        while rclpy.ok() and time.monotonic() < deadline_wall:
             rclpy.spin_once(self, timeout_sec=0.02)
-            if t0 > 0.0 and (self._now_sim() - t0) >= sec:
-                return
-            if t0 <= 0.0 and (time.monotonic() + sec) >= end_w:
-                return
+            if (self._now_sim() - t0) >= sec:
+                break
 
     def command_gripper(self, position: float, duration_sec=None):
         dur = float(duration_sec if duration_sec is not None else self.sp["gripper_dur"])
         t_w0 = time.monotonic()
         t_s0 = self._now_sim()
-
         goal = FollowJointTrajectory.Goal()
         goal.trajectory.joint_names = ["gripper_joint_1"]
         pt = JointTrajectoryPoint()
         pt.positions = [float(position)]
         pt.time_from_start.sec = int(dur)
         pt.time_from_start.nanosec = int((dur % 1.0) * 1e9)
-        goal.trajectory.points.append(pt)
+        goal.trajectory.points = [pt]
 
         fut = self.gripper_client.send_goal_async(goal)
         rclpy.spin_until_future_complete(self, fut, timeout_sec=10.0)
@@ -575,18 +648,23 @@ class PickAndPlaceNode(Node):
             "exec_sim_s": max(0.0, self._now_sim() - t_s0),
         }
 
-    def solve_topdown_ik(self, x: float, y: float, z: float, attempts: int = 2):
-        for _ in range(attempts):
+    def solve_topdown_ik(self, x: float, y: float, z: float, attempts: int = 3, quat=None):
+        qx, qy, qz, qw = quat if quat is not None else self._radial_quat(x, y)
+        j1_seed = max(-1.55, min(1.55, 0.42 - math.atan2(y, x)))
+        seeds = [
+            [j1_seed, -0.30, 0.40, -1.20, 0.40],
+            [j1_seed, 0.65, -0.48, -1.17, 0.22],
+            [j1_seed, 0.40, -0.10, -1.10, 0.10],
+        ]
+        for i in range(min(attempts, len(seeds))):
             req = GetPositionIK.Request()
             req.ik_request.group_name = "arm"
             req.ik_request.ik_link_name = "grasp_contact"
             req.ik_request.avoid_collisions = True
-
-            j1_seed = max(-1.55, min(1.55, 0.42 - math.atan2(y, x)))
+            req.ik_request.timeout.nanosec = int(8e7)
             req.ik_request.robot_state.joint_state.name = list(self.ARM_JOINTS)
-            req.ik_request.robot_state.joint_state.position = [j1_seed, -0.30, 0.40, -1.20, 0.40]
+            req.ik_request.robot_state.joint_state.position = seeds[i]
 
-            qx, qy, qz, qw = self._radial_quat(x, y)
             ps = PoseStamped()
             ps.header.frame_id = "world"
             ps.pose = make_pose(x, y, z, qx, qy, qz, qw)
@@ -652,9 +730,9 @@ class PickAndPlaceNode(Node):
             "exec_sim_s": exec_sim_s,
         }
 
-    def move_pose_ompl(self, x: float, y: float, z: float, carrying: bool = False):
+    def move_pose_ompl(self, x: float, y: float, z: float, carrying: bool = False, quat=None):
         t0 = time.monotonic()
-        joint_sol = self.solve_topdown_ik(x, y, z)
+        joint_sol = self.solve_topdown_ik(x, y, z, attempts=3, quat=quat)
         ik_s = time.monotonic() - t0
         if joint_sol is None:
             self.get_logger().warning(f"IK failed for OMPL target ({x:.3f}, {y:.3f}, {z:.3f})")
@@ -664,13 +742,13 @@ class PickAndPlaceNode(Node):
         m["plan_s"] += ik_s
         return ok, m
 
-    def move_pose_lin(self, x: float, y: float, z: float, carrying: bool = False):
+    def move_pose_lin(self, x: float, y: float, z: float, carrying: bool = False, quat=None):
         primary = self.sp["lin_carry"] if carrying else self.sp["lin_empty"]
         attempts = [primary, primary, self.sp["lin_fallback"]]
         total_plan = 0.0
         last_m = {"ok": False, "has_traj": False, "error_code": -1, "plan_s": 0.0, "exec_wall_s": 0.0, "exec_sim_s": 0.0}
         for vel, acc in attempts:
-            ok, m = self._move_pose_lin_once(x, y, z, vel, acc)
+            ok, m = self._move_pose_lin_once(x, y, z, vel, acc, quat=quat)
             total_plan += m["plan_s"]
             last_m = dict(m)
             last_m["plan_s"] = total_plan
@@ -678,18 +756,18 @@ class PickAndPlaceNode(Node):
                 return True, last_m
         return False, last_m
 
-    def _move_pose_lin_once(self, x: float, y: float, z: float, vel_scale: float, acc_scale: float):
+    def _move_pose_lin_once(self, x: float, y: float, z: float, vel_scale: float, acc_scale: float, quat=None):
         req = MotionPlanRequest()
         req.group_name = "arm"
         req.pipeline_id = "pilz_industrial_motion_planner"
         req.planner_id = "LIN"
         req.start_state.is_diff = True
-        req.num_planning_attempts = 5
+        req.num_planning_attempts = 10
         req.allowed_planning_time = 5.0
         req.max_velocity_scaling_factor = float(vel_scale)
         req.max_acceleration_scaling_factor = float(acc_scale)
 
-        qx, qy, qz, qw = self._radial_quat(x, y)
+        qx, qy, qz, qw = quat if quat is not None else self._radial_quat(x, y)
         target = make_pose(x, y, z, qx, qy, qz, qw)
 
         c = Constraints()
@@ -697,62 +775,71 @@ class PickAndPlaceNode(Node):
         pc.header.frame_id = "world"
         pc.link_name = "grasp_contact"
         bv = BoundingVolume()
-        bv.primitives.append(SolidPrimitive(type=SolidPrimitive.SPHERE, dimensions=[0.008]))
+        bv.primitives.append(SolidPrimitive(type=SolidPrimitive.SPHERE, dimensions=[0.004]))
         bv.primitive_poses.append(target)
         pc.constraint_region = bv
         pc.weight = 1.0
+        c.position_constraints.append(pc)
 
         oc = OrientationConstraint()
         oc.header.frame_id = "world"
         oc.link_name = "grasp_contact"
         oc.orientation = target.orientation
-        oc.absolute_x_axis_tolerance = 0.35
-        oc.absolute_y_axis_tolerance = 0.35
-        oc.absolute_z_axis_tolerance = 0.35
+        oc.absolute_x_axis_tolerance = 0.08
+        oc.absolute_y_axis_tolerance = 0.08
+        oc.absolute_z_axis_tolerance = 0.15
         oc.weight = 1.0
-
-        c.position_constraints.append(pc)
         c.orientation_constraints.append(oc)
-        req.goal_constraints.append(c)
 
+        req.goal_constraints.append(c)
         return self._send_move_group(req)
 
     def move_joints(self, joint_map: dict, vel_scale=None, acc_scale=None):
-        vel = float(vel_scale if vel_scale is not None else self.sp["ready"][0])
-        acc = float(acc_scale if acc_scale is not None else self.sp["ready"][1])
+        def_vel, def_acc = self.sp["ready"]
         req = MotionPlanRequest()
         req.group_name = "arm"
         req.pipeline_id = "ompl"
         req.planner_id = "RRTConnectkConfigDefault"
         req.start_state.is_diff = True
-        req.num_planning_attempts = 5
+        req.num_planning_attempts = 10
         req.allowed_planning_time = 5.0
-        req.max_velocity_scaling_factor = vel
-        req.max_acceleration_scaling_factor = acc
+        req.max_velocity_scaling_factor = float(vel_scale if vel_scale is not None else def_vel)
+        req.max_acceleration_scaling_factor = float(acc_scale if acc_scale is not None else def_acc)
 
         c = Constraints()
         for jn, val in joint_map.items():
             jc = JointConstraint()
             jc.joint_name = jn
             jc.position = float(val)
-            jc.tolerance_above = 0.01
-            jc.tolerance_below = 0.01
+            jc.tolerance_above = 0.005
+            jc.tolerance_below = 0.005
             jc.weight = 1.0
             c.joint_constraints.append(jc)
         req.goal_constraints.append(c)
 
         return self._send_move_group(req)
 
-    def run_cycle(self, target: dict):
+    def run_cycle(self, target: dict, bin_slot_idx: int = 0, bin_slot_total: int = 1):
         color = target["color"]
         obj_id = target.get("name", f"cylinder_{color}")
         tx, ty, tz = float(target["x"]), float(target["y"]), float(target["z"])
-        bx, by = self.BINS[color]
+        bx_c, by_c = self.BINS[color]
+        if bin_slot_total > 1:
+            offsets = [(-0.015, -0.015), (0.015, 0.015)]
+            dx_off, dy_off = offsets[min(bin_slot_idx, len(offsets) - 1)]
+            bx, by = bx_c + dx_off, by_c + dy_off
+        else:
+            bx, by = bx_c, by_c
 
-        z_grasp = tz + 0.005       # 0.045 m (5 mm above cylinder center on z=0.010 m sheet)
-        z_pregrasp = tz + 0.055    # 0.095 m (+50 mm above grasp, clearing 60 mm cylinder top at 0.070 m)
-        z_place = 0.090            # fingers clear 0.070 m bin rim while dropping cleanly inside cavity
-        z_preplace = 0.106
+        z_grasp, backoff_m = self._grasp_z_and_backoff(tx, ty, tz)
+        px, py, pz, quat, bdir = self._pregrasp_for(tx, ty, z_grasp, backoff_m)
+        lx, ly, lz = tx + 0.025 * bdir[0], ty + 0.025 * bdir[1], z_grasp + 0.055
+
+        _, drop_quat, drop_bdir = self._frame_for(bx, by)
+        z_place = 0.088            # fingers clear 0.065 m compact bin rim while dropping inside cavity
+        pre_bx = bx + 0.020 * drop_bdir[0]
+        pre_by = by + 0.020 * drop_bdir[1]
+        pre_bz = 0.106
 
         stages = {
             "pre_grasp": False,
@@ -772,7 +859,7 @@ class PickAndPlaceNode(Node):
             if not g_ok:
                 failure_kind = "GRIP_OR_EXEC_FAIL"
                 return stages, timings, failure_kind
-            ok, m = self.move_pose_ompl(tx, ty, z_pregrasp, carrying=False)
+            ok, m = self.move_pose_ompl(px, py, pz, carrying=False, quat=quat)
             timings["pre_grasp"] = {
                 "plan_s": m["plan_s"],
                 "exec_wall_s": m["exec_wall_s"] + gm["exec_wall_s"],
@@ -782,13 +869,14 @@ class PickAndPlaceNode(Node):
                 failure_kind = "GRIP_OR_EXEC_FAIL" if m["has_traj"] else "PLAN_FAIL"
                 return stages, timings, failure_kind
             stages["pre_grasp"] = True
+            self._sleep_sim(0.08)
 
             self.set_acm_entry(
                 obj_id,
                 True,
                 ["finger_1", "finger_2", "link_5", "gripper_servo_fixed", "workcell_baseplate"],
             )
-            ok, m = self.move_pose_lin(tx, ty, z_grasp, carrying=False)
+            ok, m = self.move_pose_lin(tx, ty, z_grasp, carrying=False, quat=quat)
             timings["approach"] = {k: m[k] for k in ("plan_s", "exec_wall_s", "exec_sim_s")}
             if not ok:
                 failure_kind = "GRIP_OR_EXEC_FAIL" if m["has_traj"] else "PLAN_FAIL"
@@ -804,14 +892,14 @@ class PickAndPlaceNode(Node):
             attached = True
             stages["grasp"] = True
 
-            ok, m = self.move_pose_lin(tx, ty, z_pregrasp, carrying=True)
+            ok, m = self.move_pose_lin(lx, ly, lz, carrying=True, quat=quat)
             timings["lift"] = {k: m[k] for k in ("plan_s", "exec_wall_s", "exec_sim_s")}
             if not ok:
                 failure_kind = "GRIP_OR_EXEC_FAIL" if m["has_traj"] else "PLAN_FAIL"
                 return stages, timings, failure_kind
             stages["lift"] = True
 
-            ok, m = self.move_pose_ompl(bx, by, z_preplace, carrying=True)
+            ok, m = self.move_pose_ompl(pre_bx, pre_by, pre_bz, carrying=True, quat=drop_quat)
             timings["transit"] = {k: m[k] for k in ("plan_s", "exec_wall_s", "exec_sim_s")}
             if not ok:
                 failure_kind = "GRIP_OR_EXEC_FAIL" if m["has_traj"] else "PLAN_FAIL"
@@ -819,7 +907,7 @@ class PickAndPlaceNode(Node):
             stages["transit"] = True
 
             self.set_acm_entry(obj_id, True, [bin_id])
-            ok, m1 = self.move_pose_lin(bx, by, z_place, carrying=True)
+            ok, m1 = self.move_pose_lin(bx, by, z_place, carrying=True, quat=drop_quat)
             if not ok:
                 timings["place"] = {k: m1[k] for k in ("plan_s", "exec_wall_s", "exec_sim_s")}
                 failure_kind = "GRIP_OR_EXEC_FAIL" if m1["has_traj"] else "PLAN_FAIL"
@@ -835,14 +923,14 @@ class PickAndPlaceNode(Node):
                 failure_kind = "GRIP_OR_EXEC_FAIL"
                 return stages, timings, failure_kind
 
-            self.detach_cylinder(obj_id, bx, by, 0.055)
+            self.detach_cylinder(obj_id, bx, by, 0.050)
             attached = False
             self.set_acm_entry(
                 obj_id,
                 False,
                 ["finger_1", "finger_2", "link_5", "gripper_servo_fixed", "workcell_baseplate"],
             )
-            ok, m2 = self.move_pose_lin(bx, by, z_preplace, carrying=False)
+            ok, m2 = self.move_pose_lin(pre_bx, pre_by, pre_bz, carrying=False, quat=drop_quat)
             timings["place"] = {
                 "plan_s": m1["plan_s"] + m2["plan_s"],
                 "exec_wall_s": m1["exec_wall_s"] + gm_open["exec_wall_s"] + m2["exec_wall_s"],
@@ -868,71 +956,99 @@ class PickAndPlaceNode(Node):
         return stages, timings, failure_kind
 
     def teleport_and_populate(self, targets):
+        active_names = {t.get("name", f"cylinder_{t['color']}") for t in targets}
         for t in targets:
             cname = t.get("name", f"cylinder_{t['color']}")
             ok = set_gazebo_pose(self.world_name, cname, t["x"], t["y"], t["z"])
             if not ok:
                 self.get_logger().warning(f"Failed gz set_pose for {cname}")
+        if not self.grid_world:
+            for pname, px, py, pz in PARKED_SECONDARY:
+                if pname not in active_names:
+                    set_gazebo_pose(self.world_name, pname, px, py, pz)
         self._sleep_sim(0.4)
         self.populate_scene(targets)
 
     def run_targets(self, targets, teleport_first: bool = False):
+        ordered_targets = sorted(
+            targets,
+            key=lambda item: math.hypot(float(item["x"]), float(item["y"])),
+        )
         if teleport_first:
-            self.teleport_and_populate(targets)
+            self.teleport_and_populate(ordered_targets)
         else:
-            self.populate_scene(targets)
+            self.populate_scene(ordered_targets)
         self.move_joints(self.READY_JOINTS)
+
+        color_totals = {}
+        for t in ordered_targets:
+            color_totals[t["color"]] = color_totals.get(t["color"], 0) + 1
+        color_seen = {}
 
         t_round_w0 = time.monotonic()
         t_round_s0 = self._now_sim()
         summary = []
-        for t in targets:
-            cname = t.get("name", f"cylinder_{t['color']}")
+        for t in ordered_targets:
+            color = t["color"]
+            cname = t.get("name", f"cylinder_{color}")
+            slot_idx = color_seen.get(color, 0)
+            color_seen[color] = slot_idx + 1
+            slot_total = color_totals[color]
+            bx_c, by_c = self.BINS[color]
+            if slot_total > 1:
+                offsets = [(-0.015, -0.015), (0.015, 0.015)]
+                dx_off, dy_off = offsets[min(slot_idx, len(offsets) - 1)]
+                bx_slot, by_slot = bx_c + dx_off, by_c + dy_off
+            else:
+                bx_slot, by_slot = bx_c, by_c
+
             self.get_logger().info(
-                f"=== Sorting {t['color']} ({cname}) at ({t['x']:.3f}, {t['y']:.3f}, {t['z']:.3f}) ==="
+                f"=== Sorting {color} ({cname}, r={math.hypot(t['x'], t['y']):.3f}m, slot={slot_idx + 1}/{slot_total}) "
+                f"at ({t['x']:.3f}, {t['y']:.3f}, {t['z']:.3f}) ==="
             )
             t_c_w0 = time.monotonic()
             t_c_s0 = self._now_sim()
-            st, timings, failure_kind = self.run_cycle(t)
+            st, timings, failure_kind = self.run_cycle(t, bin_slot_idx=slot_idx, bin_slot_total=slot_total)
             self._sleep_sim(self.sp["post_cycle_settle"])
             c_wall = time.monotonic() - t_c_w0
             c_sim = max(0.0, self._now_sim() - t_c_s0)
 
             gzp = self.gz_poses.get(cname)
-            bx, by = self.BINS[t["color"]]
             in_bin = False
             err_mm = None
             if gzp is not None:
-                in_bin = abs(gzp[0] - bx) <= 0.045 and abs(gzp[1] - by) <= 0.045 and gzp[2] < 0.09
-                err_mm = math.hypot(gzp[0] - bx, gzp[1] - by) * 1000.0
+                in_bin = (
+                    abs(gzp[0] - bx_c) <= 0.032
+                    and abs(gzp[1] - by_c) <= 0.032
+                    and 0.028 <= gzp[2] < 0.090
+                )
+                err_mm = math.hypot(gzp[0] - bx_slot, gzp[1] - by_slot) * 1000.0
                 self.get_logger().info(
                     f"Gazebo pose {cname}: ({gzp[0]:.4f}, {gzp[1]:.4f}, {gzp[2]:.4f}) "
-                    f"bin=({bx:.3f}, {by:.3f}) err={err_mm:.1f}mm in_bin={in_bin}"
+                    f"target=({bx_slot:.3f}, {by_slot:.3f}) err={err_mm:.2f} mm in_bin={in_bin}"
                 )
-            else:
-                self.get_logger().warning(f"No bridged Gazebo pose for {cname}")
 
-            ok = all(st.values())
-            if ok and not in_bin:
-                failure_kind = "GRIP_OR_EXEC_FAIL"
-            status = "SUCCESS" if (ok and in_bin) else (failure_kind or "GRIP_OR_EXEC_FAIL")
+            all_stages_ok = all(st.values())
+            status = "SUCCESS" if (all_stages_ok and in_bin) else (failure_kind or "GRIP_OR_EXEC_FAIL")
             summary.append({
-                "color": t["color"],
+                "color": color,
                 "name": cname,
-                "target": (t["x"], t["y"], t["z"]),
-                "ok": ok,
+                "x": float(t["x"]),
+                "y": float(t["y"]),
+                "ok": all_stages_ok,
                 "in_bin": in_bin,
                 "status": status,
                 "stages": st,
                 "timings": timings,
                 "gz_pose": gzp,
-                "bin": (bx, by),
+                "bin": (bx_c, by_c),
+                "target_slot": (bx_slot, by_slot),
                 "err_mm": err_mm,
                 "cycle_wall_s": c_wall,
                 "cycle_sim_s": c_sim,
             })
             self.get_logger().info(
-                f"Result {t['color']}: status={status}, wall={c_wall:.2f}s, sim={c_sim:.2f}s, stages={st}"
+                f"Result {color} ({cname}): status={status}, wall={c_wall:.2f}s, sim={c_sim:.2f}s, stages={st}"
             )
 
         round_wall = time.monotonic() - t_round_w0
@@ -943,18 +1059,11 @@ class PickAndPlaceNode(Node):
         cname = "cylinder_green"
         target = {"color": "green", "name": cname, "x": float(x), "y": float(y), "z": float(z)}
 
-        rm = CollisionObject()
-        rm.header.frame_id = "world"
-        rm.id = cname
-        rm.operation = CollisionObject.REMOVE
-        sc = PlanningScene()
-        sc.is_diff = True
-        sc.world.collision_objects.append(rm)
-        self._apply_scene(sc)
         self.populate_scene([])
-
-        ik_grasp = self.solve_topdown_ik(x, y, z + 0.005, attempts=2)
-        ik_pre = self.solve_topdown_ik(x, y, z + 0.055, attempts=2)
+        z_grasp, backoff_m = self._grasp_z_and_backoff(x, y, z)
+        px, py, pz, quat, _ = self._pregrasp_for(x, y, z_grasp, backoff_m)
+        ik_grasp = self.solve_topdown_ik(x, y, z_grasp, attempts=3, quat=quat)
+        ik_pre = self.solve_topdown_ik(px, py, pz, attempts=3, quat=quat)
         if ik_grasp is None or ik_pre is None:
             return {
                 "x": float(x),
@@ -985,36 +1094,36 @@ class PickAndPlaceNode(Node):
 
     def prompt_interactive_targets(self):
         print(
-            f"\n--- Interactive Flat Workcell Pick & Place "
+            f"\n--- Interactive Flat Workcell Pick & Place (count={self.count}) "
             f"(Active Pickup Zone: r=[{R_MIN:.3f}..{R_MAX:.3f}]m, theta=[{TH_MIN_DEG:+.0f}..{TH_MAX_DEG:+.0f}]deg, min spacing >= 0.075m) ---",
             flush=True,
         )
-        print("Enter 'x y' for each color, press Enter for random valid placement, 'r' for full random round, or 'q' to quit.", flush=True)
-        colors = ["red", "green", "blue"]
+        print("Enter 'x y' for each cylinder, press Enter for random valid placement, 'r' for full random round, or 'q' to quit.", flush=True)
+        models = ALL_CYL_MODELS[:self.count]
         chosen = []
-        for idx, color in enumerate(colors):
-            rem = len(colors) - idx
+        for idx, (color, cname) in enumerate(models):
+            rem = len(models) - idx
             while True:
-                raw = input(f"  {color} (x y | Enter=auto | r=all random | q=quit): ").strip().lower()
+                raw = input(f"  {cname} (x y | Enter=auto | r=all random | q=quit): ").strip().lower()
                 if raw in ("q", "quit"):
                     return None
                 if raw in ("r", "rand", "random"):
-                    chosen = sample_random_targets()
+                    chosen = sample_random_targets(count=self.count)
                     for t in chosen:
-                        print(f"    -> {t['color']}: ({t['x']:.4f}, {t['y']:.4f})", flush=True)
+                        print(f"    -> {t['name']}: ({t['x']:.4f}, {t['y']:.4f})", flush=True)
                     return chosen
                 if raw == "":
                     pt = sample_point_with_clearance(chosen, remaining_count=rem, min_dist=0.075)
                     if pt is None:
                         print("    Cannot place remaining cylinders with >=0.075m spacing around current picks; type 'r' for fresh random layout.", flush=True)
                         continue
-                    ok_pt = {"color": color, "name": f"cylinder_{color}", "x": pt[0], "y": pt[1], "z": CYL_Z_CENTER}
-                    chosen.append(ok_pt)
-                    print(f"    -> {color}: ({ok_pt['x']:.4f}, {ok_pt['y']:.4f})", flush=True)
+                    x_val, y_val = pt
+                    print(f"    -> {cname} random: ({x_val:.4f}, {y_val:.4f})", flush=True)
+                    chosen.append({"color": color, "name": cname, "x": x_val, "y": y_val, "z": CYL_Z_CENTER})
                     break
                 parts = raw.replace(",", " ").split()
                 if len(parts) != 2:
-                    print("    Invalid input. Enter two numbers like: 0.165 0.000", flush=True)
+                    print("    Please enter two numbers: x y (in meters), e.g., 0.195 -0.040", flush=True)
                     continue
                 try:
                     x_val, y_val = float(parts[0]), float(parts[1])
@@ -1031,7 +1140,7 @@ class PickAndPlaceNode(Node):
                     )
                     continue
                 too_close = [
-                    (c["color"], math.hypot(x_val - c["x"], y_val - c["y"]))
+                    (c["name"], math.hypot(x_val - c["x"], y_val - c["y"]))
                     for c in chosen
                     if math.hypot(x_val - c["x"], y_val - c["y"]) < 0.075
                 ]
@@ -1039,7 +1148,7 @@ class PickAndPlaceNode(Node):
                     msg = ", ".join(f"{cn} ({d:.4f}m)" for cn, d in too_close)
                     print(f"    Collision clearance violation (<0.075m) with {msg}. Re-enter or press Enter.", flush=True)
                     continue
-                cand = {"color": color, "name": f"cylinder_{color}", "x": x_val, "y": y_val, "z": CYL_Z_CENTER}
+                cand = {"color": color, "name": cname, "x": x_val, "y": y_val, "z": CYL_Z_CENTER}
                 if rem > 1 and sample_point_with_clearance(chosen + [cand], remaining_count=rem - 1, min_dist=0.075) is None:
                     print("    Warning: this placement leaves insufficient room (>=0.075m) for remaining cylinders. Re-enter or type 'r'.", flush=True)
                     continue
@@ -1071,8 +1180,8 @@ class PickAndPlaceNode(Node):
             rng = random.Random(42)
             all_summaries = []
             for r_idx in range(1, self.rounds + 1):
-                targets = sample_random_targets(rng=rng)
-                self.get_logger().info(f"=== RANDOM ROUND {r_idx}/{self.rounds} ===")
+                targets = sample_random_targets(rng=rng, count=self.count)
+                self.get_logger().info(f"=== RANDOM ROUND {r_idx}/{self.rounds} (count={self.count}) ===")
                 res, rw, rs = self.run_targets(targets, teleport_first=True)
                 passed = sum(1 for r in res if r["in_bin"] and r["ok"])
                 self.get_logger().info(
@@ -1083,14 +1192,16 @@ class PickAndPlaceNode(Node):
 
         use_builtin = self.get_parameter("use_builtin_targets").value
         if use_builtin:
-            targets = list(self.BUILTIN_TARGETS)
+            targets = list(self.BUILTIN_TARGETS_6 if self.count == 6 else self.BUILTIN_TARGETS)
+            teleport_first = (self.count == 6)
         else:
             self.get_logger().info("Waiting for /detected_objects message...")
             while rclpy.ok() and self.detected_targets is None:
                 rclpy.spin_once(self, timeout_sec=0.2)
             targets = self.detected_targets or []
+            teleport_first = False
 
-        res, rw, rs = self.run_targets(targets, teleport_first=False)
+        res, rw, rs = self.run_targets(targets, teleport_first=teleport_first)
         passed = sum(1 for r in res if r["ok"])
         phys = sum(1 for r in res if r["ok"] and r["in_bin"])
         self.get_logger().info(
@@ -1104,6 +1215,7 @@ def parse_cli_args():
     parser.add_argument("--mode", choices=["standard", "random", "interactive"], default=None)
     parser.add_argument("--speed-profile", choices=["fast", "safe"], default=None)
     parser.add_argument("--rounds", type=int, default=None)
+    parser.add_argument("--count", type=int, choices=[3, 6], default=None)
     parser.add_argument("--grid-world", action="store_true")
     args, _ = parser.parse_known_args()
     return args
@@ -1116,6 +1228,7 @@ def main(args=None):
         cli_mode=cli.mode,
         cli_speed=cli.speed_profile,
         cli_rounds=cli.rounds,
+        cli_count=cli.count,
         grid_world=cli.grid_world,
     )
     try:

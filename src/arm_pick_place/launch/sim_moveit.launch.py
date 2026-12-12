@@ -99,6 +99,9 @@ def _launch_setup(context, *args, **kwargs):
             "/model/cylinder_red/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose",
             "/model/cylinder_green/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose",
             "/model/cylinder_blue/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose",
+            "/model/cylinder_red_2/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose",
+            "/model/cylinder_green_2/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose",
+            "/model/cylinder_blue_2/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose",
         ],
         output="screen",
     )

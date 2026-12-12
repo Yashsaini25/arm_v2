@@ -68,12 +68,12 @@
     <!-- Flat Workcell Baseplate (0.55 x 0.48 x 0.010 m, top surface z = 0.010 m) -->
     <model name="workcell_baseplate">
       <static>true</static>
-      <pose>0.095 0.0 0.005 0 0 0</pose>
+      <pose>0.130 0.0 0.005 0 0 0</pose>
       <link name="link">
         <collision name="collision">
           <geometry>
             <box>
-              <size>0.55 0.48 0.010</size>
+              <size>0.62 0.60 0.010</size>
             </box>
           </geometry>
           <surface>
@@ -88,7 +88,7 @@
         <visual name="baseplate_body">
           <geometry>
             <box>
-              <size>0.55 0.48 0.010</size>
+              <size>0.62 0.60 0.010</size>
             </box>
           </geometry>
           <material>
@@ -101,7 +101,7 @@
           <geometry>
             <plane>
               <normal>0 0 1</normal>
-              <size>0.55 0.48</size>
+              <size>0.62 0.60</size>
             </plane>
           </geometry>
           <material>
@@ -170,21 +170,70 @@
       </plugin>
     </model>
 
-    <!-- Green Bin (center -0.014, +0.170) -->
+        <!-- Green Bin Compact (center +0.046, +0.174, 7.6x7.6cm, walls 5.5cm) -->
+    <model name="bin_red">
+      <static>true</static>
+      <pose>0.036 0.228 0.010 0 0 0</pose>
+      <link name="link">
+        <visual name="floor_v"><pose>0 0 0.005 0 0 0</pose><geometry><box><size>0.076 0.076 0.010</size></box></geometry>
+          <material><ambient>0.26 0.04 0.04 1</ambient><diffuse>0.85 0.15 0.15 1</diffuse></material></visual>
+        <collision name="floor_c"><pose>0 0 0.005 0 0 0</pose><geometry><box><size>0.076 0.076 0.010</size></box></geometry></collision>
+        <visual name="w1_v"><pose>0.035 0 0.0325 0 0 0</pose><geometry><box><size>0.006 0.076 0.045</size></box></geometry>
+          <material><ambient>0.26 0.04 0.04 1</ambient><diffuse>0.85 0.15 0.15 1</diffuse></material></visual>
+        <collision name="w1_c"><pose>0.035 0 0.0325 0 0 0</pose><geometry><box><size>0.006 0.076 0.045</size></box></geometry></collision>
+        <visual name="w2_v"><pose>-0.035 0 0.0325 0 0 0</pose><geometry><box><size>0.006 0.076 0.045</size></box></geometry>
+          <material><ambient>0.26 0.04 0.04 1</ambient><diffuse>0.85 0.15 0.15 1</diffuse></material></visual>
+        <collision name="w2_c"><pose>-0.035 0 0.0325 0 0 0</pose><geometry><box><size>0.006 0.076 0.045</size></box></geometry></collision>
+        <visual name="w3_v"><pose>0 0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry>
+          <material><ambient>0.26 0.04 0.04 1</ambient><diffuse>0.85 0.15 0.15 1</diffuse></material></visual>
+        <collision name="w3_c"><pose>0 0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry></collision>
+        <visual name="w4_v"><pose>0 -0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry>
+          <material><ambient>0.26 0.04 0.04 1</ambient><diffuse>0.85 0.15 0.15 1</diffuse></material></visual>
+        <collision name="w4_c"><pose>0 -0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry></collision>
+      </link>
+    </model>
+
     <model name="bin_green">
       <static>true</static>
-      <pose>0.040 0.172 0.010 0 0 0</pose>
+      <pose>-0.008 0.145 0.010 0 0 0</pose>
       <link name="link">
-        <collision name="floor"><pose>0 0 0.0075 0 0 0</pose><geometry><box><size>0.09 0.09 0.015</size></box></geometry></collision>
-        <visual name="floor_v"><pose>0 0 0.0075 0 0 0</pose><geometry><box><size>0.09 0.09 0.015</size></box></geometry><material><ambient>0.15 0.65 0.2 1</ambient><diffuse>0.2 0.75 0.25 1</diffuse></material></visual>
-        <collision name="wall_px"><pose>0.041 0 0.0375 0 0 0</pose><geometry><box><size>0.008 0.09 0.045</size></box></geometry></collision>
-        <visual name="wall_px_v"><pose>0.041 0 0.0375 0 0 0</pose><geometry><box><size>0.008 0.09 0.045</size></box></geometry><material><ambient>0.15 0.65 0.2 1</ambient><diffuse>0.2 0.75 0.25 1</diffuse></material></visual>
-        <collision name="wall_nx"><pose>-0.041 0 0.0375 0 0 0</pose><geometry><box><size>0.008 0.09 0.045</size></box></geometry></collision>
-        <visual name="wall_nx_v"><pose>-0.041 0 0.0375 0 0 0</pose><geometry><box><size>0.008 0.09 0.045</size></box></geometry><material><ambient>0.15 0.65 0.2 1</ambient><diffuse>0.2 0.75 0.25 1</diffuse></material></visual>
-        <collision name="wall_py"><pose>0 0.041 0.0375 0 0 0</pose><geometry><box><size>0.074 0.008 0.045</size></box></geometry></collision>
-        <visual name="wall_py_v"><pose>0 0.041 0.0375 0 0 0</pose><geometry><box><size>0.074 0.008 0.045</size></box></geometry><material><ambient>0.15 0.65 0.2 1</ambient><diffuse>0.2 0.75 0.25 1</diffuse></material></visual>
-        <collision name="wall_ny"><pose>0 -0.041 0.0375 0 0 0</pose><geometry><box><size>0.074 0.008 0.045</size></box></geometry></collision>
-        <visual name="wall_ny_v"><pose>0 -0.041 0.0375 0 0 0</pose><geometry><box><size>0.074 0.008 0.045</size></box></geometry><material><ambient>0.15 0.65 0.2 1</ambient><diffuse>0.2 0.75 0.25 1</diffuse></material></visual>
+        <visual name="floor_v"><pose>0 0 0.005 0 0 0</pose><geometry><box><size>0.076 0.076 0.010</size></box></geometry>
+          <material><ambient>0.04 0.23 0.07 1</ambient><diffuse>0.15 0.78 0.25 1</diffuse></material></visual>
+        <collision name="floor_c"><pose>0 0 0.005 0 0 0</pose><geometry><box><size>0.076 0.076 0.010</size></box></geometry></collision>
+        <visual name="w1_v"><pose>0.035 0 0.0325 0 0 0</pose><geometry><box><size>0.006 0.076 0.045</size></box></geometry>
+          <material><ambient>0.04 0.23 0.07 1</ambient><diffuse>0.15 0.78 0.25 1</diffuse></material></visual>
+        <collision name="w1_c"><pose>0.035 0 0.0325 0 0 0</pose><geometry><box><size>0.006 0.076 0.045</size></box></geometry></collision>
+        <visual name="w2_v"><pose>-0.035 0 0.0325 0 0 0</pose><geometry><box><size>0.006 0.076 0.045</size></box></geometry>
+          <material><ambient>0.04 0.23 0.07 1</ambient><diffuse>0.15 0.78 0.25 1</diffuse></material></visual>
+        <collision name="w2_c"><pose>-0.035 0 0.0325 0 0 0</pose><geometry><box><size>0.006 0.076 0.045</size></box></geometry></collision>
+        <visual name="w3_v"><pose>0 0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry>
+          <material><ambient>0.04 0.23 0.07 1</ambient><diffuse>0.15 0.78 0.25 1</diffuse></material></visual>
+        <collision name="w3_c"><pose>0 0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry></collision>
+        <visual name="w4_v"><pose>0 -0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry>
+          <material><ambient>0.04 0.23 0.07 1</ambient><diffuse>0.15 0.78 0.25 1</diffuse></material></visual>
+        <collision name="w4_c"><pose>0 -0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry></collision>
+      </link>
+    </model>
+
+    <model name="bin_blue">
+      <static>true</static>
+      <pose>-0.056 0.228 0.010 0 0 0</pose>
+      <link name="link">
+        <visual name="floor_v"><pose>0 0 0.005 0 0 0</pose><geometry><box><size>0.076 0.076 0.010</size></box></geometry>
+          <material><ambient>0.04 0.10 0.26 1</ambient><diffuse>0.15 0.35 0.88 1</diffuse></material></visual>
+        <collision name="floor_c"><pose>0 0 0.005 0 0 0</pose><geometry><box><size>0.076 0.076 0.010</size></box></geometry></collision>
+        <visual name="w1_v"><pose>0.035 0 0.0325 0 0 0</pose><geometry><box><size>0.006 0.076 0.045</size></box></geometry>
+          <material><ambient>0.04 0.10 0.26 1</ambient><diffuse>0.15 0.35 0.88 1</diffuse></material></visual>
+        <collision name="w1_c"><pose>0.035 0 0.0325 0 0 0</pose><geometry><box><size>0.006 0.076 0.045</size></box></geometry></collision>
+        <visual name="w2_v"><pose>-0.035 0 0.0325 0 0 0</pose><geometry><box><size>0.006 0.076 0.045</size></box></geometry>
+          <material><ambient>0.04 0.10 0.26 1</ambient><diffuse>0.15 0.35 0.88 1</diffuse></material></visual>
+        <collision name="w2_c"><pose>-0.035 0 0.0325 0 0 0</pose><geometry><box><size>0.006 0.076 0.045</size></box></geometry></collision>
+        <visual name="w3_v"><pose>0 0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry>
+          <material><ambient>0.04 0.10 0.26 1</ambient><diffuse>0.15 0.35 0.88 1</diffuse></material></visual>
+        <collision name="w3_c"><pose>0 0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry></collision>
+        <visual name="w4_v"><pose>0 -0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry>
+          <material><ambient>0.04 0.10 0.26 1</ambient><diffuse>0.15 0.35 0.88 1</diffuse></material></visual>
+        <collision name="w4_c"><pose>0 -0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry></collision>
       </link>
     </model>
 
