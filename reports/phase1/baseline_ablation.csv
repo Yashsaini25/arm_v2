@@ -1,0 +1,16 @@
+pick_id,round,color,name,target_x_m,target_y_m,r_m,theta_deg,ik_grasp_ok,ik_place_ok,ik_solve_ok,plan_grasp_ok,plan_place_ok,motion_plan_ok,in_bin,err_mm,landed_z_m,cycle_wall_s,status,failure_reason
+1,1,blue,cylinder_blue,0.0928,0.0945,0.1324,45.5,False,False,False,False,False,False,False,199.91,0.0400,4.06,IK_FAIL,KDL_6D_IK_GRASP_FAIL
+2,1,green,cylinder_green,0.1388,-0.0548,0.1492,-21.5,False,False,False,True,False,False,False,240.54,0.0230,6.93,PLAN_FAIL,KDL_OR_OMPL_PLACE_PLAN_FAIL
+3,1,red,cylinder_red,0.1987,0.0580,0.2070,16.3,False,False,False,False,False,False,False,235.31,0.0400,3.85,IK_FAIL,KDL_6D_IK_GRASP_FAIL
+4,2,green,cylinder_green,0.1317,0.0195,0.1331,8.4,False,False,False,False,False,False,False,187.79,0.0400,3.83,IK_FAIL,KDL_6D_IK_GRASP_FAIL
+5,2,blue,cylinder_blue,0.1197,-0.0984,0.1550,-39.4,False,False,False,False,False,False,False,370.69,0.0400,3.83,IK_FAIL,KDL_6D_IK_GRASP_FAIL
+6,2,red,cylinder_red,0.2429,0.0307,0.2448,7.2,False,False,False,False,False,False,False,285.89,0.0400,3.80,IK_FAIL,KDL_6D_IK_GRASP_FAIL
+7,3,red,cylinder_red,0.0944,0.1016,0.1387,47.1,False,False,False,False,False,False,False,139.24,0.0400,3.83,IK_FAIL,KDL_6D_IK_GRASP_FAIL
+8,3,blue,cylinder_blue,0.1236,-0.1372,0.1847,-48.0,False,False,False,False,False,False,False,406.97,0.0400,3.81,IK_FAIL,KDL_6D_IK_GRASP_FAIL
+9,3,green,cylinder_green,0.2200,0.0576,0.2274,14.7,False,False,False,False,False,False,False,244.18,0.0400,3.82,IK_FAIL,KDL_6D_IK_GRASP_FAIL
+10,4,green,cylinder_green,0.1287,-0.0360,0.1336,-15.6,False,False,False,False,False,False,False,226.82,0.0400,3.86,IK_FAIL,KDL_6D_IK_GRASP_FAIL
+11,4,blue,cylinder_blue,0.1236,0.1139,0.1681,42.7,False,False,False,False,False,False,False,212.78,0.0400,3.79,IK_FAIL,KDL_6D_IK_GRASP_FAIL
+12,4,red,cylinder_red,0.2063,0.0496,0.2122,13.5,False,False,False,False,False,False,False,246.63,0.0400,3.89,IK_FAIL,KDL_6D_IK_GRASP_FAIL
+13,5,blue,cylinder_blue,0.1512,0.0863,0.1741,29.7,False,False,False,False,False,False,False,251.02,0.0400,4.03,IK_FAIL,KDL_6D_IK_GRASP_FAIL
+14,5,red,cylinder_red,0.1823,-0.1350,0.2268,-36.5,False,False,False,False,False,False,False,391.37,0.0400,3.90,IK_FAIL,KDL_6D_IK_GRASP_FAIL
+15,5,green,cylinder_green,0.2312,0.0630,0.2396,15.2,False,False,False,False,False,False,False,252.86,0.0400,3.87,IK_FAIL,KDL_6D_IK_GRASP_FAIL
