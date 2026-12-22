@@ -15,6 +15,9 @@
     <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands" />
     <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster" />
     <plugin filename="gz-sim-contact-system" name="gz::sim::systems::Contact" />
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
 
     <light type="directional" name="sun">
       <cast_shadows>true</cast_shadows>
@@ -65,15 +68,15 @@
       </link>
     </model>
 
-    <!-- Flat Workcell Baseplate (0.62 x 0.60 x 0.010 m, top surface z = 0.010 m) -->
+    <!-- Flat Workcell Baseplate (0.420 x 0.594 x 0.010 (ISO A2) m, top surface z = 0.010 m) -->
     <model name="workcell_baseplate">
       <static>true</static>
-      <pose>0.130 0.0 0.005 0 0 0</pose>
+      <pose>0.075 0.027 0.005 0 0 0</pose>
       <link name="link">
         <collision name="collision">
           <geometry>
             <box>
-              <size>0.62 0.60 0.010</size>
+              <size>0.420 0.594 0.010</size>
             </box>
           </geometry>
           <surface>
@@ -88,7 +91,7 @@
         <visual name="baseplate_body">
           <geometry>
             <box>
-              <size>0.62 0.60 0.010</size>
+              <size>0.420 0.594 0.010</size>
             </box>
           </geometry>
           <material>
@@ -101,7 +104,7 @@
           <geometry>
             <plane>
               <normal>0 0 1</normal>
-              <size>0.62 0.60</size>
+              <size>0.420 0.594</size>
             </plane>
           </geometry>
           <material>
@@ -275,7 +278,7 @@
     <!-- Red Bin (center 0.088, +0.148) -->
     <!-- cylinder_red_2 -->
     <model name="cylinder_red_2">
-      <pose>-0.140 -0.220 0.040 0 0 0</pose>
+      <pose>-0.105 -0.165 0.040 0 0 0</pose>
       <link name="link">
         <inertial>
           <mass>0.030</mass>
@@ -326,7 +329,7 @@
 
     <!-- cylinder_green_2 -->
     <model name="cylinder_green_2">
-      <pose>-0.140 -0.175 0.040 0 0 0</pose>
+      <pose>-0.105 -0.115 0.040 0 0 0</pose>
       <link name="link">
         <inertial>
           <mass>0.030</mass>
@@ -377,7 +380,7 @@
 
     <!-- cylinder_blue_2 -->
     <model name="cylinder_blue_2">
-      <pose>-0.140 -0.130 0.040 0 0 0</pose>
+      <pose>-0.105 -0.065 0.040 0 0 0</pose>
       <link name="link">
         <inertial>
           <mass>0.030</mass>
@@ -491,6 +494,34 @@
         <visual name="w4_v"><pose>0 -0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry>
           <material><ambient>0.04 0.10 0.26 1</ambient><diffuse>0.15 0.35 0.88 1</diffuse></material></visual>
         <collision name="w4_c"><pose>0 -0.035 0.0325 0 0 0</pose><geometry><box><size>0.064 0.006 0.045</size></box></geometry></collision>
+      </link>
+    </model>
+
+
+    <!-- Static Top-Down Overhead RGB Camera (1280x720, 60 deg HFOV, 15 Hz) -->
+    <model name="overhead_camera">
+      <static>true</static>
+      <pose>0.075 0.180 0.860 0 1.5707963 0</pose>
+      <link name="link">
+        <sensor name="overhead_rgb" type="camera">
+          <camera>
+            <horizontal_fov>1.12</horizontal_fov>
+            <image>
+              <width>1280</width>
+              <height>720</height>
+              <format>R8G8B8</format>
+            </image>
+            <clip>
+              <near>0.05</near>
+              <far>5.0</far>
+            </clip>
+            <camera_info_topic>/overhead_camera/camera_info</camera_info_topic>
+          </camera>
+          <always_on>1</always_on>
+          <update_rate>15</update_rate>
+          <visualize>false</visualize>
+          <topic>/overhead_camera/image_raw</topic>
+        </sensor>
       </link>
     </model>
 

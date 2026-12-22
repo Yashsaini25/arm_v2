@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 import random
+import statistics
 import subprocess
 import time
 
@@ -43,8 +44,8 @@ REF_AZIMUTH = 0.133362
 
 # Flat workcell geometry (top surface z = 0.010 m), Option 2 expanded workspace
 BASEPLATE_Z = 0.010
-WORKCELL_DIMS = [0.620, 0.600, 0.010]
-WORKCELL_CENTER = (0.130, 0.000, 0.005)
+WORKCELL_DIMS = [0.420, 0.594, 0.010]
+WORKCELL_CENTER = (0.075, 0.027, 0.005)
 R_MIN, R_MAX = 0.125, 0.260
 TH_MIN_DEG, TH_MAX_DEG = -50.0, 50.0
 CYL_Z_CENTER = 0.040
@@ -59,9 +60,9 @@ ALL_CYL_MODELS = [
 ]
 
 PARKED_SECONDARY = [
-    ("cylinder_red_2", -0.140, -0.220, CYL_Z_CENTER),
-    ("cylinder_green_2", -0.140, -0.175, CYL_Z_CENTER),
-    ("cylinder_blue_2", -0.140, -0.130, CYL_Z_CENTER),
+    ("cylinder_red_2", -0.105, -0.165, CYL_Z_CENTER),
+    ("cylinder_green_2", -0.105, -0.115, CYL_Z_CENTER),
+    ("cylinder_blue_2", -0.105, -0.065, CYL_Z_CENTER),
 ]
 
 SPEED_PROFILES = {
@@ -251,6 +252,16 @@ class PickAndPlaceNode(Node):
         "joint_4": -1.20,
         "joint_5": 0.40,
     }
+    # Non-occluding open scan pose (same collision-free posture as READY_JOINTS, joint_1=-1.48 rad):
+    # swings arm toward back-left (-X/+Y side beside green bin), clearing pickup arc [-50, +50] deg,
+    # parked cylinders, and all 4 ArUco markers.
+    SCAN_JOINTS = {
+        "joint_1": -1.48,
+        "joint_2": -0.30,
+        "joint_3": 0.40,
+        "joint_4": -1.20,
+        "joint_5": 0.40,
+    }
 
     # Compact 7.6 x 7.6 cm left-wing bin cluster flush on z = 0.010 m workcell sheet
     BINS = {
@@ -274,13 +285,14 @@ class PickAndPlaceNode(Node):
         {"color": "blue", "name": "cylinder_blue_2", "x": 0.215, "y": 0.115, "z": CYL_Z_CENTER},
     ]
 
-    def __init__(self, cli_mode=None, cli_speed=None, cli_rounds=None, cli_count=None, grid_world=False):
+    def __init__(self, cli_mode=None, cli_speed=None, cli_rounds=None, cli_count=None, cli_perception=None, grid_world=False):
         super().__init__("pick_and_place_node")
         self.declare_parameter("use_builtin_targets", True)
         self.declare_parameter("mode", cli_mode or "standard")
         self.declare_parameter("speed_profile", cli_speed or "fast")
         self.declare_parameter("rounds", int(cli_rounds or 1))
         self.declare_parameter("count", int(cli_count or 3))
+        self.declare_parameter("perception", cli_perception or "ground_truth")
         self.declare_parameter("world_name", "pick_place_world")
         self.declare_parameter("grid_world", bool(grid_world))
 
@@ -295,6 +307,9 @@ class PickAndPlaceNode(Node):
         self.count = int(cli_count or self.get_parameter("count").value)
         if self.count not in (3, 6):
             raise ValueError(f"Unsupported count '{self.count}' (use 3 or 6)")
+        self.perception = str(cli_perception or self.get_parameter("perception").value).strip().lower()
+        if self.perception not in ("ground_truth", "vision"):
+            raise ValueError(f"Unsupported perception '{self.perception}' (use ground_truth or vision)")
         self.world_name = str(self.get_parameter("world_name").value)
         self.grid_world = bool(grid_world or self.get_parameter("grid_world").value)
 
@@ -314,6 +329,7 @@ class PickAndPlaceNode(Node):
         self.marker_pub = self.create_publisher(MarkerArray, "/workcell_markers", marker_qos)
 
         self.detected_targets = None
+        self.det_seq = 0
         self.create_subscription(String, "/detected_objects", self._detected_cb, 10)
         self.gz_poses = {}
         for _, cname in ALL_CYL_MODELS:
@@ -328,7 +344,7 @@ class PickAndPlaceNode(Node):
         self.R_ref = U @ Vt
         self.publish_workcell_markers()
         self.get_logger().info(
-            f"Initialized PickAndPlaceNode (mode={self.mode}, speed_profile={self.speed_profile_name}, count={self.count}, grid_world={self.grid_world})"
+            f"Initialized PickAndPlaceNode (mode={self.mode}, speed_profile={self.speed_profile_name}, count={self.count}, perception={self.perception}, grid_world={self.grid_world})"
         )
 
     def publish_workcell_markers(self):
@@ -346,8 +362,8 @@ class PickAndPlaceNode(Node):
         border.action = Marker.ADD
         border.scale.x = 0.003
         border.color = ColorRGBA(r=0.35, g=0.45, b=0.52, a=0.9)
-        bx0, bx1 = -0.180, 0.440
-        by0, by1 = -0.300, 0.300
+        bx0, bx1 = -0.135, 0.285
+        by0, by1 = -0.270, 0.324
         for px, py in [(bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1), (bx0, by0)]:
             border.points.append(Point(x=px, y=py, z=z_draw))
         ma.markers.append(border)
@@ -426,8 +442,9 @@ class PickAndPlaceNode(Node):
     def _detected_cb(self, msg: String):
         try:
             data = json.loads(msg.data)
-            if isinstance(data, list) and data:
+            if isinstance(data, list):
                 self.detected_targets = data
+                self.det_seq += 1
         except Exception as exc:
             self.get_logger().warning(f"Invalid /detected_objects payload: {exc}")
 
@@ -498,7 +515,8 @@ class PickAndPlaceNode(Node):
 
         existing = set(self._existing_world_objects())
         active_ids = {t.get("name", f"cylinder_{t['color']}") for t in targets}
-        for _, cname in ALL_CYL_MODELS:
+        removable = set(c for _, c in ALL_CYL_MODELS) | {e for e in existing if e.startswith("vision_")}
+        for cname in sorted(removable):
             if cname in existing and cname not in active_ids:
                 rm = CollisionObject()
                 rm.header.frame_id = "world"
@@ -955,6 +973,125 @@ class PickAndPlaceNode(Node):
 
         return stages, timings, failure_kind
 
+    def move_to_scan_pose(self) -> bool:
+        """Move arm to non-occluding SCAN_JOINTS pose; retry via READY_JOINTS if direct plan fails."""
+        ok, _ = self.move_joints(self.SCAN_JOINTS)
+        if not ok:
+            self.get_logger().warning("Direct move to SCAN_JOINTS failed; retrying via READY_JOINTS.")
+            self.move_joints(self.READY_JOINTS)
+            ok, _ = self.move_joints(self.SCAN_JOINTS)
+        if not ok:
+            self.get_logger().error("Failed to reach SCAN_JOINTS pose! Camera view may be occluded.")
+        return ok
+
+    def scan_objects_from_vision(self, expected_count=None, num_frames: int = 6, timeout_sec: float = 20.0):
+        """Move arm clear of the pickup zone and return multi-frame median vision detections (no GT used)."""
+        self.move_to_scan_pose()
+        self._sleep_sim(0.60)
+
+        collected = []
+        last_seq = self.det_seq
+        deadline = time.monotonic() + timeout_sec
+        while rclpy.ok() and time.monotonic() < deadline and len(collected) < num_frames:
+            rclpy.spin_once(self, timeout_sec=0.05)
+            if self.det_seq == last_seq or self.detected_targets is None:
+                continue
+            last_seq = self.det_seq
+            frame = self.detected_targets
+            if not frame:
+                continue
+            if not all(bool(d.get("calibrated", False)) for d in frame):
+                continue
+            if expected_count is not None and len(frame) != expected_count:
+                continue
+            collected.append(frame)
+
+        # Fallback: accept any calibrated non-empty frames if exact count didn't arrive before timeout
+        if not collected and expected_count is not None:
+            self.get_logger().warning(
+                f"Did not collect {num_frames} frames with exactly {expected_count} detections; retrying best-effort."
+            )
+            deadline = time.monotonic() + 8.0
+            while rclpy.ok() and time.monotonic() < deadline and len(collected) < max(3, num_frames // 2):
+                rclpy.spin_once(self, timeout_sec=0.05)
+                if self.det_seq == last_seq or not self.detected_targets:
+                    continue
+                last_seq = self.det_seq
+                if all(bool(d.get("calibrated", False)) for d in self.detected_targets):
+                    collected.append(self.detected_targets)
+
+        if not collected:
+            raise RuntimeError("No calibrated /detected_objects frames received in vision mode!")
+
+        # Cluster detections by color + nearest-neighbor (25 mm radius) across frames
+        clusters = []
+        for frame in collected:
+            for d in frame:
+                c = d["color"]
+                dx, dy = float(d["x"]), float(d["y"])
+                rx = float(d.get("raw_homography_x", dx))
+                ry = float(d.get("raw_homography_y", dy))
+                matched = None
+                best_dist = 0.025
+                for cl in clusters:
+                    if cl["color"] != c:
+                        continue
+                    mx = statistics.median(cl["xs"])
+                    my = statistics.median(cl["ys"])
+                    dist = math.hypot(dx - mx, dy - my)
+                    if dist < best_dist:
+                        best_dist = dist
+                        matched = cl
+                if matched is not None:
+                    matched["xs"].append(dx)
+                    matched["ys"].append(dy)
+                    matched["rxs"].append(rx)
+                    matched["rys"].append(ry)
+                    matched["areas"].append(float(d.get("area_px", 0.0)))
+                    matched["reproj"].append(float(d.get("reproj_err_px") or 0.0))
+                else:
+                    clusters.append({
+                        "color": c,
+                        "xs": [dx],
+                        "ys": [dy],
+                        "rxs": [rx],
+                        "rys": [ry],
+                        "areas": [float(d.get("area_px", 0.0))],
+                        "reproj": [float(d.get("reproj_err_px") or 0.0)],
+                    })
+
+        min_hits = max(2, len(collected) // 2)
+        color_idx = {}
+        targets = []
+        for cl in clusters:
+            if len(cl["xs"]) < min_hits:
+                continue
+            c = cl["color"]
+            idx = color_idx.get(c, 0)
+            color_idx[c] = idx + 1
+            mx = float(statistics.median(cl["xs"]))
+            my = float(statistics.median(cl["ys"]))
+            mrx = float(statistics.median(cl["rxs"]))
+            mry = float(statistics.median(cl["rys"]))
+            targets.append({
+                "color": c,
+                "name": f"vision_{c}_{idx}",
+                "x": mx,
+                "y": my,
+                "z": CYL_Z_CENTER,
+                "raw_homography_x": mrx,
+                "raw_homography_y": mry,
+                "frames_used": len(cl["xs"]),
+                "reproj_err_px": float(statistics.median(cl["reproj"])),
+            })
+
+        targets.sort(key=lambda item: math.hypot(item["x"], item["y"]))
+        self.get_logger().info(
+            f"Vision median locked {len(targets)} object(s) from {len(collected)} frames: "
+            + ", ".join(f"{t['name']}=({t['x']:.4f},{t['y']:.4f})" for t in targets)
+        )
+        return targets
+
     def teleport_and_populate(self, targets):
         active_names = {t.get("name", f"cylinder_{t['color']}") for t in targets}
         for t in targets:
@@ -969,15 +1106,72 @@ class PickAndPlaceNode(Node):
         self._sleep_sim(0.4)
         self.populate_scene(targets)
 
-    def run_targets(self, targets, teleport_first: bool = False):
-        ordered_targets = sorted(
-            targets,
-            key=lambda item: math.hypot(float(item["x"]), float(item["y"])),
-        )
+    def run_targets(self, targets, teleport_first: bool = False, use_vision: bool = None):
+        if use_vision is None:
+            use_vision = (self.perception == "vision")
+
         if teleport_first:
-            self.teleport_and_populate(ordered_targets)
-        else:
+            # Stage cylinders in Gazebo (and park secondary _2 cylinders) ONLY — never feed poses into planning in vision mode
+            active_names = {t.get("name", f"cylinder_{t['color']}") for t in targets}
+            for t in targets:
+                cname = t.get("name", f"cylinder_{t['color']}")
+                ok = set_gazebo_pose(self.world_name, cname, t["x"], t["y"], t["z"])
+                if not ok:
+                    self.get_logger().warning(f"Failed gz set_pose for {cname}")
+            if not self.grid_world:
+                for pname, px, py, pz in PARKED_SECONDARY:
+                    if pname not in active_names:
+                        set_gazebo_pose(self.world_name, pname, px, py, pz)
+            self._sleep_sim(0.4)
+
+        eval_map = {}
+        if use_vision:
+            expected_n = len(targets) if targets else None
+            # Read-only GT snapshot BEFORE motion solely for localization error & in_bin evaluation
+            gt_snapshot = {}
+            for col_gt, name_gt in ALL_CYL_MODELS:
+                if name_gt in self.gz_poses:
+                    gx, gy, gz = self.gz_poses[name_gt]
+                    if math.hypot(gx, gy) >= 0.115 and abs(math.degrees(math.atan2(gy, gx))) <= 55.0:
+                        gt_snapshot[name_gt] = (col_gt, gx, gy, gz)
+
+            ordered_targets = self.scan_objects_from_vision(expected_count=expected_n)
             self.populate_scene(ordered_targets)
+
+            # Match each vision target to nearest unused same-color GT model strictly for post-hoc evaluation metrics
+            used_gt = set()
+            for vt in ordered_targets:
+                best_name = None
+                best_d = 0.045
+                for gname, (gcol, gx, gy, gz) in gt_snapshot.items():
+                    if gname in used_gt or gcol != vt["color"]:
+                        continue
+                    d = math.hypot(vt["x"] - gx, vt["y"] - gy)
+                    if d < best_d:
+                        best_d = d
+                        best_name = gname
+                if best_name is not None:
+                    used_gt.add(best_name)
+                    _, gx, gy, gz = gt_snapshot[best_name]
+                    raw_err_mm = math.hypot(vt["raw_homography_x"] - gx, vt["raw_homography_y"] - gy) * 1000.0
+                    par_err_mm = math.hypot(vt["x"] - gx, vt["y"] - gy) * 1000.0
+                    eval_map[vt["name"]] = {
+                        "gt_name": best_name,
+                        "gt_x": gx,
+                        "gt_y": gy,
+                        "raw_err_mm": raw_err_mm,
+                        "parallax_err_mm": par_err_mm,
+                    }
+                    self.get_logger().info(
+                        f"Vision eval {vt['name']} <-> {best_name}: raw_err={raw_err_mm:.2f} mm, parallax_err={par_err_mm:.2f} mm"
+                    )
+        else:
+            ordered_targets = sorted(
+                targets,
+                key=lambda item: math.hypot(float(item["x"]), float(item["y"])),
+            )
+            self.populate_scene(ordered_targets)
+
         self.move_joints(self.READY_JOINTS)
 
         color_totals = {}
@@ -1013,7 +1207,9 @@ class PickAndPlaceNode(Node):
             c_wall = time.monotonic() - t_c_w0
             c_sim = max(0.0, self._now_sim() - t_c_s0)
 
-            gzp = self.gz_poses.get(cname)
+            ev = eval_map.get(cname)
+            gz_key = ev["gt_name"] if ev else cname
+            gzp = self.gz_poses.get(gz_key)
             in_bin = False
             err_mm = None
             if gzp is not None:
@@ -1044,6 +1240,9 @@ class PickAndPlaceNode(Node):
                 "bin": (bx_c, by_c),
                 "target_slot": (bx_slot, by_slot),
                 "err_mm": err_mm,
+                "vision_eval": ev,
+                "raw_homography_x": t.get("raw_homography_x"),
+                "raw_homography_y": t.get("raw_homography_y"),
                 "cycle_wall_s": c_wall,
                 "cycle_sim_s": c_sim,
             })
@@ -1216,6 +1415,7 @@ def parse_cli_args():
     parser.add_argument("--speed-profile", choices=["fast", "safe"], default=None)
     parser.add_argument("--rounds", type=int, default=None)
     parser.add_argument("--count", type=int, choices=[3, 6], default=None)
+    parser.add_argument("--perception", choices=["ground_truth", "vision"], default=None)
     parser.add_argument("--grid-world", action="store_true")
     args, _ = parser.parse_known_args()
     return args
@@ -1229,6 +1429,7 @@ def main(args=None):
         cli_speed=cli.speed_profile,
         cli_rounds=cli.rounds,
         cli_count=cli.count,
+        cli_perception=cli.perception,
         grid_world=cli.grid_world,
     )
     try:

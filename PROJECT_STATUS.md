@@ -19,7 +19,7 @@ Detected on `yash@yash-QEMU-Virtual-Machine` (`192.168.64.5`):
 - **MoveIt 2**: `2.15.2` (`ros-lyrical-moveit` `2.15.2-1resolute`)
 - **IK Plugin**: `pick_ik/PickIkPlugin` (`ros-lyrical-pick-ik` `1.1.3-1resolute`, `arm64`)
 - **Gazebo**: Modern Gazebo (`gz sim` **10.5.0** via `ros-lyrical-gz-sim-vendor` `0.4.6`, `ros-lyrical-ros-gz` `3.0.10`, `ros-lyrical-gz-ros2-control` `3.0.9`; Gazebo Classic is not installed)
-- **Workspace**: `~/arm_v2_ws` (remote: `git@github.com:Yashsaini25/arm_v2.git`, branch: `main`)
+- **Workspace**: `~/arm_v2_ws` (remote: `git@github.com:Yashsaini25/arm_v2.git`, branches: `main` [tag `v1.0-phase1-sim`], `feat/phase2-vision`)
 
 ## Architecture Decisions (Current)
 - **Description Package**: `src/arm_description` (`ament_cmake`) with modular Xacro (`urdf/arm.urdf.xacro` -> `common_properties.xacro`, `arm_chain.xacro`, `gripper.xacro`, `ros2_control.xacro`).
@@ -39,6 +39,13 @@ Detected on `yash@yash-QEMU-Virtual-Machine` (`192.168.64.5`):
   - **Expanded Active Pickup Zone**: **`r ∈ [0.125, 0.260] m`**, **`theta ∈ [-50°, +50°]`** (`100°` sweep -> **`453.6 cm²`**, **`15.37×`** vs `29.5 cm²` Pedestal / **`3.55×`** vs `127.6 cm²` Option 1).
   - **Modes**: `--mode standard`, `--mode random`, `--mode interactive` (`--count 3|6`, `>= 0.075 m` spacing), `/detected_objects` (Milestone 5), and Phase 1 CSV/PNG reports (`reports/phase1/`: Exp A `21/21` IK-reachable [`100%`], Exp B **`15/15` (`100%`, `5.77 ± 2.70 mm`)**, Exp C 6-cylinder **`12/12` (`100%`, `6.15 ± 3.92 mm`)**; **`48/48 = 100%`** combined).
 
+- **Overhead Vision Pipeline (`src/arm_vision`, Milestone 5 on branch `feat/phase2-vision`)**:
+  - **ISO A2 Printable Workcell Mat**: Resized flat baseplate to exact **ISO A2 (`0.420 × 0.594 × 0.010 m`, center `(+0.075, +0.027, 0.005)`, `z_top = 0.010 m`)** keeping `base_link=(0,0)`, Option 2 pickup zone (`r ∈ [0.125, 0.260] m, θ ∈ [-50°, +50°]`), and left-wing bins (`red=(0.036,0.228)`, `green=(-0.008,0.145)`, `blue=(-0.056,0.228)`) unchanged. Single source-of-truth `src/arm_vision/config/workcell_aruco_layout.yaml` embeds 4 `DICT_4X4_50` markers (`36×36 mm` + `6 mm` white quiet zone): ID 0 `(+0.257,+0.296)`, ID 1 `(+0.257,-0.240)`, ID 2 `(-0.107,-0.240)`, ID 3 `(-0.107,+0.296)`. Exports `workcell_mat.png` (`2100×2970 px`) and 1:1 printable `reports/phase2_vision/workcell_mat_A2_1to1.pdf` (`420.00 × 594.00 mm` with 10 cm scale bar).
+  - **Simulated Top-Down RGB Camera**: Static `overhead_camera` (`1280×720`, `hfov=1.12 rad`, `15 Hz`) at `(0.075, 0.180, 0.860)` (offset in `+Y` to clear `bin_blue`'s `55 mm` wall parallax off ArUco `ID 3`), bridged to `/overhead_camera/image_raw` and `/overhead_camera/camera_info` with `--headless-rendering` (ogre2) via `enable_camera:=true`.
+  - **Camera-Agnostic Detector (`vision_detector_node.py`)**: Configurable `image_topic`/`camera_info_topic`, OpenCV `ArucoDetector` w/ fallback, locked planar homography `H` + `solvePnP` 3D ray-plane intersection at `z_eff = 0.044 m` (`C_w=(0.0742, 0.1788, 0.8601) m, mean_reproj=0.783 px`), pickup-zone masked HSV segmentation (`config/hsv_thresholds.yaml`), publishes `/detected_objects` JSON and `/overhead_camera/debug_image`.
+  - **Vision-Guided Pick-and-Place (`--perception vision`)**: Non-occluding `SCAN_JOINTS` (`[-1.48, -0.30, 0.40, -1.20, 0.40]`), multi-frame median clustering, ascending-`r` sorting, zero GT fed into planning (Gazebo poses read-only for evaluation). Keeps `--perception ground_truth` default.
+  - **Benchmark (`reports/phase2_vision/`, `N=21`)**: `21/21 (100.0%)` detected; raw homography `9.05 ± 3.08 mm` (max `14.23`) vs. parallax-corrected **`0.23 ± 0.10 mm` (max `0.47`, `39.8×` reduction)**; vision-guided sorting **`14/15 (93.3%)`** 3-cyl random + **`6/6 (100.0%)`** 6-cyl simultaneous = **`20/21 (95.2%)`**.
+
 ## Milestone Tracker
 | Milestone | Scope | Status |
 | :--- | :--- | :--- |
@@ -46,5 +53,5 @@ Detected on `yash@yash-QEMU-Virtual-Machine` (`192.168.64.5`):
 | **Milestone 2** | MoveIt 2 5-DOF configuration (`arm_moveit_config`, SRDF, `pick_ik`, OMPL + Pilz, `ros2_control`) | **DONE** (5/5 OMPL & 5/5 Pilz `LIN` verified headless; interactive RViz marker test ready for GUI) |
 | **Milestone 3** | Gazebo (`gz sim 10.5.0`) staged pick-and-place simulation & `ros2_control` | **DONE** (Option 2 expanded workcell: `453.6 cm²` [`15.37×`], `48/48 = 100%` across grid/random/6-cyl, `47.97s` standard) |
 | **Milestone 4** | ESP32 hardware bridge & joint-to-servo calibration | **PENDING** |
-| **Milestone 5** | Overhead camera homography & colored cylinder pose detection | **PENDING** |
+| **Milestone 5** | Overhead camera homography & colored cylinder pose detection | **DONE** (`feat/phase2-vision`, sim: `0.23±0.10 mm`, `20/21` sorted) |
 | **Milestone 6** | Full end-to-end integration (Camera → MoveIt 2 → ESP32/Gazebo sorting) | **PENDING** |

@@ -1,0 +1,23 @@
+# HSV thresholds for OpenCV (H: 0-179, S: 0-255, V: 0-255)
+# Tuned for matte/diffuse colored cylinders on the pale gridded ISO A2 workcell mat.
+# Note: Adjust S_min / V_min slightly when switching to a real USB webcam under room lighting.
+
+hsv_ranges:
+  red:
+    - lower: [0, 110, 60]
+      upper: [10, 255, 255]
+    - lower: [168, 110, 60]
+      upper: [179, 255, 255]
+  green:
+    - lower: [42, 100, 60]
+      upper: [82, 255, 255]
+  blue:
+    - lower: [98, 110, 60]
+      upper: [132, 255, 255]
+
+filtering:
+  morph_kernel_px: 5
+  min_area_px: 220
+  max_area_px: 4000
+  min_circularity_or_fill: 0.35
+  max_aspect_ratio: 2.2

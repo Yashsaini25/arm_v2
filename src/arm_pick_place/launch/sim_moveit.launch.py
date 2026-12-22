@@ -18,6 +18,8 @@ from moveit_configs_utils import MoveItConfigsBuilder
 
 def _launch_setup(context, *args, **kwargs):
     headless = LaunchConfiguration("headless").perform(context).lower() == "true"
+    enable_camera = LaunchConfiguration("enable_camera").perform(context).lower() == "true"
+    launch_vision = LaunchConfiguration("launch_vision").perform(context).lower() == "true"
     speed_profile = LaunchConfiguration("speed_profile").perform(context).strip().lower()
     if speed_profile not in ("fast", "safe"):
         raise ValueError(f"Unsupported speed_profile '{speed_profile}' (use 'fast' or 'safe')")
@@ -83,7 +85,12 @@ def _launch_setup(context, *args, **kwargs):
         .to_moveit_configs()
     )
 
-    gz_args = f"-s -r {world_path}" if headless else f"-r {world_path}"
+    if headless and enable_camera:
+        gz_args = f"-s -r --headless-rendering {world_path}"
+    elif headless:
+        gz_args = f"-s -r {world_path}"
+    else:
+        gz_args = f"-r {world_path}"
     gz_sim_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(ros_gz_sim_share, "launch", "gz_sim.launch.py")
@@ -102,6 +109,8 @@ def _launch_setup(context, *args, **kwargs):
             "/model/cylinder_red_2/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose",
             "/model/cylinder_green_2/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose",
             "/model/cylinder_blue_2/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose",
+            "/overhead_camera/image_raw@sensor_msgs/msg/Image[gz.msgs.Image",
+            "/overhead_camera/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
         ],
         output="screen",
     )
@@ -218,7 +227,7 @@ def _launch_setup(context, *args, **kwargs):
         condition=IfCondition(LaunchConfiguration("use_rviz")),
     )
 
-    return [
+    actions = [
         SetEnvironmentVariable("GZ_SIM_RESOURCE_PATH", gz_resource_path),
         gz_sim_launch,
         bridge_node,
@@ -228,6 +237,17 @@ def _launch_setup(context, *args, **kwargs):
         move_group_node,
         rviz_node,
     ]
+    if launch_vision:
+        arm_vision_share = get_package_share_directory("arm_vision")
+        actions.append(
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    os.path.join(arm_vision_share, "launch", "vision.launch.py")
+                ),
+                launch_arguments={"use_sim_time": "true"}.items(),
+            )
+        )
+    return actions
 
 
 def generate_launch_description():
@@ -251,6 +271,16 @@ def generate_launch_description():
             "world_file",
             default_value="pick_place_world.sdf",
             description="World SDF filename under worlds/ or absolute path",
+        ),
+        DeclareLaunchArgument(
+            "enable_camera",
+            default_value="true",
+            description="Enable --headless-rendering (ogre2) when headless:=true for overhead_camera",
+        ),
+        DeclareLaunchArgument(
+            "launch_vision",
+            default_value="false",
+            description="Also launch arm_vision detector node when true",
         ),
         OpaqueFunction(function=_launch_setup),
     ])
