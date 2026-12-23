@@ -68,12 +68,12 @@
     <!-- Flat Workcell Baseplate (0.55 x 0.48 x 0.010 m, top surface z = 0.010 m) -->
     <model name="workcell_baseplate">
       <static>true</static>
-      <pose>0.130 0.0 0.005 0 0 0</pose>
+      <pose>0.075 0.027 0.005 0 0 0</pose>
       <link name="link">
         <collision name="collision">
           <geometry>
             <box>
-              <size>0.62 0.60 0.010</size>
+              <size>0.420 0.594 0.010</size>
             </box>
           </geometry>
           <surface>
@@ -88,7 +88,7 @@
         <visual name="baseplate_body">
           <geometry>
             <box>
-              <size>0.62 0.60 0.010</size>
+              <size>0.420 0.594 0.010</size>
             </box>
           </geometry>
           <material>
@@ -101,7 +101,7 @@
           <geometry>
             <plane>
               <normal>0 0 1</normal>
-              <size>0.62 0.60</size>
+              <size>0.420 0.594</size>
             </plane>
           </geometry>
           <material>
