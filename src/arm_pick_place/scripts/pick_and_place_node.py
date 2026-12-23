@@ -31,6 +31,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from shape_msgs.msg import SolidPrimitive
 from std_msgs.msg import ColorRGBA, String
+from std_srvs.srv import Trigger
 from trajectory_msgs.msg import JointTrajectoryPoint
 from visualization_msgs.msg import Marker, MarkerArray
 
@@ -252,11 +253,11 @@ class PickAndPlaceNode(Node):
         "joint_4": -1.20,
         "joint_5": 0.40,
     }
-    # Non-occluding open scan pose (same collision-free posture as READY_JOINTS, joint_1=-1.48 rad):
-    # swings arm toward back-left (-X/+Y side beside green bin), clearing pickup arc [-50, +50] deg,
-    # parked cylinders, and all 4 ArUco markers.
+    # Non-occluding right-wing open scan pose (joint_1=+1.55 -> theta ~ -65 deg, -Y side):
+    # leaves BOTH the pickup zone [-50, +50] deg AND all 3 left-wing bins [+80, +102] deg
+    # (plus parked cylinders and all 4 ArUco markers) 100% unobstructed.
     SCAN_JOINTS = {
-        "joint_1": -1.48,
+        "joint_1": 1.55,
         "joint_2": -0.30,
         "joint_3": 0.40,
         "joint_4": -1.20,
@@ -285,7 +286,19 @@ class PickAndPlaceNode(Node):
         {"color": "blue", "name": "cylinder_blue_2", "x": 0.215, "y": 0.115, "z": CYL_Z_CENTER},
     ]
 
-    def __init__(self, cli_mode=None, cli_speed=None, cli_rounds=None, cli_count=None, cli_perception=None, grid_world=False):
+    def __init__(
+        self,
+        cli_mode=None,
+        cli_speed=None,
+        cli_rounds=None,
+        cli_count=None,
+        cli_perception=None,
+        cli_verify_vision=None,
+        cli_max_retries=None,
+        cli_inject_fault=None,
+        cli_fault_pick_index=None,
+        grid_world=False,
+    ):
         super().__init__("pick_and_place_node")
         self.declare_parameter("use_builtin_targets", True)
         self.declare_parameter("mode", cli_mode or "standard")
@@ -293,6 +306,11 @@ class PickAndPlaceNode(Node):
         self.declare_parameter("rounds", int(cli_rounds or 1))
         self.declare_parameter("count", int(cli_count or 3))
         self.declare_parameter("perception", cli_perception or "ground_truth")
+        self.declare_parameter("verify_vision", True if cli_verify_vision is None else bool(cli_verify_vision))
+        self.declare_parameter("max_retries", 2 if cli_max_retries is None else int(cli_max_retries))
+        self.declare_parameter("inject_fault", cli_inject_fault or "none")
+        self.declare_parameter("fault_pick_index", 0 if cli_fault_pick_index is None else int(cli_fault_pick_index))
+        self.declare_parameter("bin_delta_thresh_px", 220)
         self.declare_parameter("world_name", "pick_place_world")
         self.declare_parameter("grid_world", bool(grid_world))
 
@@ -310,6 +328,13 @@ class PickAndPlaceNode(Node):
         self.perception = str(cli_perception or self.get_parameter("perception").value).strip().lower()
         if self.perception not in ("ground_truth", "vision"):
             raise ValueError(f"Unsupported perception '{self.perception}' (use ground_truth or vision)")
+        self.verify_vision = bool(self.get_parameter("verify_vision").value if cli_verify_vision is None else cli_verify_vision)
+        self.max_retries = max(0, int(self.get_parameter("max_retries").value if cli_max_retries is None else cli_max_retries))
+        self.inject_fault = str(cli_inject_fault or self.get_parameter("inject_fault").value).strip().lower()
+        if self.inject_fault not in ("none", "grasp_slip", "pre_pick_nudge"):
+            raise ValueError(f"Unsupported inject_fault '{self.inject_fault}'")
+        self.fault_pick_index = int(self.get_parameter("fault_pick_index").value if cli_fault_pick_index is None else cli_fault_pick_index)
+        self.bin_delta_thresh_px = int(self.get_parameter("bin_delta_thresh_px").value)
         self.world_name = str(self.get_parameter("world_name").value)
         self.grid_world = bool(grid_world or self.get_parameter("grid_world").value)
 
@@ -320,6 +345,8 @@ class PickAndPlaceNode(Node):
         self.apply_scene_cli = self.create_client(ApplyPlanningScene, "/apply_planning_scene")
         self.get_scene_cli = self.create_client(GetPlanningScene, "/get_planning_scene")
         self.ik_cli = self.create_client(GetPositionIK, "/compute_ik")
+        self.reset_baseline_cli = self.create_client(Trigger, "/arm_vision/reset_bin_baseline")
+        self._active_baseline_epoch = 0
 
         marker_qos = QoSProfile(
             depth=1,
@@ -331,6 +358,9 @@ class PickAndPlaceNode(Node):
         self.detected_targets = None
         self.det_seq = 0
         self.create_subscription(String, "/detected_objects", self._detected_cb, 10)
+        self.latest_verification = None
+        self.verif_seq = 0
+        self.create_subscription(String, "/workcell_verification", self._verif_cb, 5)
         self.gz_poses = {}
         for _, cname in ALL_CYL_MODELS:
             self.create_subscription(
@@ -344,7 +374,10 @@ class PickAndPlaceNode(Node):
         self.R_ref = U @ Vt
         self.publish_workcell_markers()
         self.get_logger().info(
-            f"Initialized PickAndPlaceNode (mode={self.mode}, speed_profile={self.speed_profile_name}, count={self.count}, perception={self.perception}, grid_world={self.grid_world})"
+            f"Initialized PickAndPlaceNode (mode={self.mode}, speed_profile={self.speed_profile_name}, "
+            f"count={self.count}, perception={self.perception}, verify_vision={self.verify_vision}, "
+            f"max_retries={self.max_retries}, inject_fault={self.inject_fault}@{self.fault_pick_index}, "
+            f"grid_world={self.grid_world})"
         )
 
     def publish_workcell_markers(self):
@@ -447,6 +480,15 @@ class PickAndPlaceNode(Node):
                 self.det_seq += 1
         except Exception as exc:
             self.get_logger().warning(f"Invalid /detected_objects payload: {exc}")
+
+    def _verif_cb(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+            if isinstance(data, dict):
+                self.latest_verification = data
+                self.verif_seq += 1
+        except Exception as exc:
+            self.get_logger().warning(f"Invalid /workcell_verification payload: {exc}")
 
     def wait_ready(self, timeout_sec: float = 30.0):
         self.get_logger().info("Waiting for MoveIt and gripper controller servers...")
@@ -628,6 +670,25 @@ class PickAndPlaceNode(Node):
         scene.world.collision_objects.append(cobj)
         return self._apply_scene(scene)
 
+    def remove_attached_cylinder(self, obj_id: str):
+        """Remove an attached object cleanly from both robot_state and world (no phantom cylinder)."""
+        aco = AttachedCollisionObject()
+        aco.link_name = "grasp_contact"
+        aco.object.id = obj_id
+        aco.object.operation = CollisionObject.REMOVE
+
+        rm = CollisionObject()
+        rm.header.frame_id = "world"
+        rm.id = obj_id
+        rm.operation = CollisionObject.REMOVE
+
+        scene = PlanningScene()
+        scene.is_diff = True
+        scene.robot_state.is_diff = True
+        scene.robot_state.attached_collision_objects.append(aco)
+        scene.world.collision_objects.append(rm)
+        return self._apply_scene(scene)
+
     def _sleep_sim(self, sec: float):
         if sec <= 0.0:
             return
@@ -748,7 +809,16 @@ class PickAndPlaceNode(Node):
             "exec_sim_s": exec_sim_s,
         }
 
-    def move_pose_ompl(self, x: float, y: float, z: float, carrying: bool = False, quat=None):
+    def move_pose_ompl(
+        self,
+        x: float,
+        y: float,
+        z: float,
+        carrying: bool = False,
+        quat=None,
+        allowed_planning_time: float = 5.0,
+        num_planning_attempts: int = 10,
+    ):
         t0 = time.monotonic()
         joint_sol = self.solve_topdown_ik(x, y, z, attempts=3, quat=quat)
         ik_s = time.monotonic() - t0
@@ -756,7 +826,13 @@ class PickAndPlaceNode(Node):
             self.get_logger().warning(f"IK failed for OMPL target ({x:.3f}, {y:.3f}, {z:.3f})")
             return False, {"ok": False, "has_traj": False, "error_code": -31, "plan_s": ik_s, "exec_wall_s": 0.0, "exec_sim_s": 0.0}
         vel, acc = self.sp["ompl_carry"] if carrying else self.sp["ompl_empty"]
-        ok, m = self.move_joints(joint_sol, vel_scale=vel, acc_scale=acc)
+        ok, m = self.move_joints(
+            joint_sol,
+            vel_scale=vel,
+            acc_scale=acc,
+            allowed_planning_time=allowed_planning_time,
+            num_planning_attempts=num_planning_attempts,
+        )
         m["plan_s"] += ik_s
         return ok, m
 
@@ -812,15 +888,22 @@ class PickAndPlaceNode(Node):
         req.goal_constraints.append(c)
         return self._send_move_group(req)
 
-    def move_joints(self, joint_map: dict, vel_scale=None, acc_scale=None):
+    def move_joints(
+        self,
+        joint_map: dict,
+        vel_scale=None,
+        acc_scale=None,
+        allowed_planning_time: float = 5.0,
+        num_planning_attempts: int = 10,
+    ):
         def_vel, def_acc = self.sp["ready"]
         req = MotionPlanRequest()
         req.group_name = "arm"
         req.pipeline_id = "ompl"
         req.planner_id = "RRTConnectkConfigDefault"
         req.start_state.is_diff = True
-        req.num_planning_attempts = 10
-        req.allowed_planning_time = 5.0
+        req.num_planning_attempts = int(num_planning_attempts)
+        req.allowed_planning_time = float(allowed_planning_time)
         req.max_velocity_scaling_factor = float(vel_scale if vel_scale is not None else def_vel)
         req.max_acceleration_scaling_factor = float(acc_scale if acc_scale is not None else def_acc)
 
@@ -837,7 +920,63 @@ class PickAndPlaceNode(Node):
 
         return self._send_move_group(req)
 
-    def run_cycle(self, target: dict, bin_slot_idx: int = 0, bin_slot_total: int = 1):
+    def execute_transit(self, pre_bx: float, pre_by: float, pre_bz: float, drop_quat):
+        """Two-tier OMPL transit fallback: direct -> boosted direct retry -> READY_JOINTS waypoint -> pre_place."""
+        ok, m = self.move_pose_ompl(
+            pre_bx, pre_by, pre_bz, carrying=True, quat=drop_quat,
+            allowed_planning_time=5.0, num_planning_attempts=10,
+        )
+        total = {k: m[k] for k in ("plan_s", "exec_wall_s", "exec_sim_s")}
+        if ok:
+            return True, total, m, "direct"
+
+        if not m.get("has_traj", False):
+            self.get_logger().warning(
+                "TRANSIT_RETRY_T1: direct OMPL PLAN_FAIL; retrying with boosted timeout (7.5s, 15 attempts)."
+            )
+            ok1, m1 = self.move_pose_ompl(
+                pre_bx, pre_by, pre_bz, carrying=True, quat=drop_quat,
+                allowed_planning_time=7.5, num_planning_attempts=15,
+            )
+            for k in total:
+                total[k] += m1[k]
+            if ok1:
+                return True, total, m1, "tier1_retry"
+            m = m1
+
+        self.get_logger().warning("TRANSIT_RETRY_T2_WAYPOINT: routing carry transit via elevated READY_JOINTS.")
+        c_vel, c_acc = self.sp["ompl_carry"]
+        ok_wp, m_wp = self.move_joints(
+            self.READY_JOINTS, vel_scale=c_vel, acc_scale=c_acc,
+            allowed_planning_time=7.5, num_planning_attempts=15,
+        )
+        for k in total:
+            total[k] += m_wp[k]
+        if not ok_wp:
+            self.get_logger().error("TRANSIT_ABORT: failed to reach READY_JOINTS intermediate waypoint.")
+            return False, total, m_wp, "tier2_wp_fail"
+
+        ok2, m2 = self.move_pose_ompl(
+            pre_bx, pre_by, pre_bz, carrying=True, quat=drop_quat,
+            allowed_planning_time=7.5, num_planning_attempts=15,
+        )
+        for k in total:
+            total[k] += m2[k]
+        if ok2:
+            return True, total, m2, "tier2_via_ready"
+
+        self.get_logger().error("TRANSIT_ABORT: Tier-2 READY_JOINTS -> pre_place failed.")
+        return False, total, m2, "tier2_fail"
+
+    def run_cycle(
+        self,
+        target: dict,
+        bin_slot_idx: int = 0,
+        bin_slot_total: int = 1,
+        simulate_slip: bool = False,
+        return_to_scan_on_abort: bool = False,
+        is_vision_mode: bool = False,
+    ):
         color = target["color"]
         obj_id = target.get("name", f"cylinder_{color}")
         tx, ty, tz = float(target["x"]), float(target["y"]), float(target["z"])
@@ -901,14 +1040,24 @@ class PickAndPlaceNode(Node):
                 return stages, timings, failure_kind
             stages["approach"] = True
 
-            g_ok, gm = self.command_gripper(self.GRIPPER_CLOSED)
-            timings["grasp"] = gm
-            if not g_ok:
-                failure_kind = "GRIP_OR_EXEC_FAIL"
-                return stages, timings, failure_kind
-            self.attach_cylinder(obj_id)
-            attached = True
-            stages["grasp"] = True
+            if simulate_slip:
+                self.get_logger().warning(f"FAULT_INJECT grasp_slip: keeping gripper OPEN on {obj_id} (attempt #1).")
+                g_ok, gm = self.command_gripper(self.GRIPPER_OPEN)
+                timings["grasp"] = gm
+                if not g_ok:
+                    failure_kind = "GRIP_OR_EXEC_FAIL"
+                    return stages, timings, failure_kind
+                attached = False
+                stages["grasp"] = True
+            else:
+                g_ok, gm = self.command_gripper(self.GRIPPER_CLOSED)
+                timings["grasp"] = gm
+                if not g_ok:
+                    failure_kind = "GRIP_OR_EXEC_FAIL"
+                    return stages, timings, failure_kind
+                self.attach_cylinder(obj_id)
+                attached = True
+                stages["grasp"] = True
 
             ok, m = self.move_pose_lin(lx, ly, lz, carrying=True, quat=quat)
             timings["lift"] = {k: m[k] for k in ("plan_s", "exec_wall_s", "exec_sim_s")}
@@ -917,10 +1066,12 @@ class PickAndPlaceNode(Node):
                 return stages, timings, failure_kind
             stages["lift"] = True
 
-            ok, m = self.move_pose_ompl(pre_bx, pre_by, pre_bz, carrying=True, quat=drop_quat)
-            timings["transit"] = {k: m[k] for k in ("plan_s", "exec_wall_s", "exec_sim_s")}
+            ok, t_total, t_last, t_tier = self.execute_transit(pre_bx, pre_by, pre_bz, drop_quat)
+            timings["transit"] = t_total
+            if t_tier != "direct":
+                self.get_logger().info(f"Transit outcome for {obj_id}: {t_tier} (ok={ok})")
             if not ok:
-                failure_kind = "GRIP_OR_EXEC_FAIL" if m["has_traj"] else "PLAN_FAIL"
+                failure_kind = "GRIP_OR_EXEC_FAIL" if t_last.get("has_traj") else "PLAN_FAIL"
                 return stages, timings, failure_kind
             stages["transit"] = True
 
@@ -941,7 +1092,8 @@ class PickAndPlaceNode(Node):
                 failure_kind = "GRIP_OR_EXEC_FAIL"
                 return stages, timings, failure_kind
 
-            self.detach_cylinder(obj_id, bx, by, 0.050)
+            if not simulate_slip:
+                self.detach_cylinder(obj_id, bx, by, 0.050)
             attached = False
             self.set_acm_entry(
                 obj_id,
@@ -960,8 +1112,11 @@ class PickAndPlaceNode(Node):
             stages["place"] = True
         finally:
             if attached:
-                gzp = self.gz_poses.get(obj_id, (tx, ty, tz))
-                self.detach_cylinder(obj_id, gzp[0], gzp[1], gzp[2])
+                if is_vision_mode:
+                    self.remove_attached_cylinder(obj_id)
+                else:
+                    gzp = self.gz_poses.get(obj_id, (tx, ty, tz))
+                    self.detach_cylinder(obj_id, gzp[0], gzp[1], gzp[2])
             if not stages["place"]:
                 self.set_acm_entry(
                     obj_id,
@@ -969,7 +1124,10 @@ class PickAndPlaceNode(Node):
                     ["finger_1", "finger_2", "link_5", "gripper_servo_fixed", "workcell_baseplate"],
                 )
                 self.command_gripper(self.GRIPPER_OPEN)
-            self.move_joints(self.READY_JOINTS)
+            if (not stages["place"]) and return_to_scan_on_abort:
+                self.move_to_scan_pose()
+            else:
+                self.move_joints(self.READY_JOINTS)
 
         return stages, timings, failure_kind
 
@@ -984,48 +1142,32 @@ class PickAndPlaceNode(Node):
             self.get_logger().error("Failed to reach SCAN_JOINTS pose! Camera view may be occluded.")
         return ok
 
-    def scan_objects_from_vision(self, expected_count=None, num_frames: int = 6, timeout_sec: float = 20.0):
-        """Move arm clear of the pickup zone and return multi-frame median vision detections (no GT used)."""
-        self.move_to_scan_pose()
-        self._sleep_sim(0.60)
+    def reset_bin_baseline(self, timeout_sec: float = 8.0):
+        """Reset empty-bin visual baseline in arm_vision while arm is parked at SCAN_JOINTS; returns (ok, epoch)."""
+        if not self.reset_baseline_cli.wait_for_service(timeout_sec=timeout_sec):
+            self.get_logger().warning("/arm_vision/reset_bin_baseline service unavailable.")
+            return False, 0
+        self._sleep_sim(0.35)
+        req = Trigger.Request()
+        fut = self.reset_baseline_cli.call_async(req)
+        rclpy.spin_until_future_complete(self, fut, timeout_sec=timeout_sec)
+        res = fut.result()
+        ok = bool(res and res.success)
+        epoch = 0
+        if ok and res.message and "epoch=" in res.message:
+            try:
+                epoch = int(res.message.split("epoch=")[1].split()[0])
+            except ValueError:
+                epoch = 0
+        if ok:
+            self._active_baseline_epoch = epoch
+        self.get_logger().info(f"reset_bin_baseline -> ok={ok} msg={res.message if res else 'timeout'}")
+        return ok, epoch
 
-        collected = []
-        last_seq = self.det_seq
-        deadline = time.monotonic() + timeout_sec
-        while rclpy.ok() and time.monotonic() < deadline and len(collected) < num_frames:
-            rclpy.spin_once(self, timeout_sec=0.05)
-            if self.det_seq == last_seq or self.detected_targets is None:
-                continue
-            last_seq = self.det_seq
-            frame = self.detected_targets
-            if not frame:
-                continue
-            if not all(bool(d.get("calibrated", False)) for d in frame):
-                continue
-            if expected_count is not None and len(frame) != expected_count:
-                continue
-            collected.append(frame)
-
-        # Fallback: accept any calibrated non-empty frames if exact count didn't arrive before timeout
-        if not collected and expected_count is not None:
-            self.get_logger().warning(
-                f"Did not collect {num_frames} frames with exactly {expected_count} detections; retrying best-effort."
-            )
-            deadline = time.monotonic() + 8.0
-            while rclpy.ok() and time.monotonic() < deadline and len(collected) < max(3, num_frames // 2):
-                rclpy.spin_once(self, timeout_sec=0.05)
-                if self.det_seq == last_seq or not self.detected_targets:
-                    continue
-                last_seq = self.det_seq
-                if all(bool(d.get("calibrated", False)) for d in self.detected_targets):
-                    collected.append(self.detected_targets)
-
-        if not collected:
-            raise RuntimeError("No calibrated /detected_objects frames received in vision mode!")
-
-        # Cluster detections by color + nearest-neighbor (25 mm radius) across frames
+    @staticmethod
+    def _cluster_detections(collected_frames):
         clusters = []
-        for frame in collected:
+        for frame in collected_frames:
             for d in frame:
                 c = d["color"]
                 dx, dy = float(d["x"]), float(d["y"])
@@ -1048,6 +1190,8 @@ class PickAndPlaceNode(Node):
                     matched["rxs"].append(rx)
                     matched["rys"].append(ry)
                     matched["areas"].append(float(d.get("area_px", 0.0)))
+                    matched["aspects"].append(float(d.get("aspect_ratio", 1.0)))
+                    matched["tipped"].append(bool(d.get("likely_tipped", False)))
                     matched["reproj"].append(float(d.get("reproj_err_px") or 0.0))
                 else:
                     clusters.append({
@@ -1057,10 +1201,12 @@ class PickAndPlaceNode(Node):
                         "rxs": [rx],
                         "rys": [ry],
                         "areas": [float(d.get("area_px", 0.0))],
+                        "aspects": [float(d.get("aspect_ratio", 1.0))],
+                        "tipped": [bool(d.get("likely_tipped", False))],
                         "reproj": [float(d.get("reproj_err_px") or 0.0)],
                     })
 
-        min_hits = max(2, len(collected) // 2)
+        min_hits = max(2, len(collected_frames) // 2)
         color_idx = {}
         targets = []
         for cl in clusters:
@@ -1073,6 +1219,7 @@ class PickAndPlaceNode(Node):
             my = float(statistics.median(cl["ys"]))
             mrx = float(statistics.median(cl["rxs"]))
             mry = float(statistics.median(cl["rys"]))
+            tipped_votes = sum(1 for v in cl["tipped"] if v)
             targets.append({
                 "color": c,
                 "name": f"vision_{c}_{idx}",
@@ -1081,16 +1228,145 @@ class PickAndPlaceNode(Node):
                 "z": CYL_Z_CENTER,
                 "raw_homography_x": mrx,
                 "raw_homography_y": mry,
+                "area_px": float(statistics.median(cl["areas"])),
+                "aspect_ratio": float(statistics.median(cl["aspects"])),
+                "likely_tipped": bool(tipped_votes >= min_hits),
                 "frames_used": len(cl["xs"]),
                 "reproj_err_px": float(statistics.median(cl["reproj"])),
             })
 
         targets.sort(key=lambda item: math.hypot(item["x"], item["y"]))
+        return targets
+
+    def capture_verification_snapshot(self, num_frames: int = 5, expected_count=None, timeout_sec: float = 18.0, move_to_scan: bool = True, min_epoch: int = 0):
+        """Move arm to SCAN_JOINTS and collect multi-frame median /workcell_verification snapshot (no GT used)."""
+        if move_to_scan:
+            self.move_to_scan_pose()
+            self._sleep_sim(0.55)
+
+        frames = []
+        last_seq = self.verif_seq
+        deadline = time.monotonic() + timeout_sec
+        while rclpy.ok() and time.monotonic() < deadline and len(frames) < num_frames:
+            rclpy.spin_once(self, timeout_sec=0.05)
+            if self.verif_seq == last_seq or self.latest_verification is None:
+                continue
+            last_seq = self.verif_seq
+            v = self.latest_verification
+            if not v.get("calibration_locked", False):
+                continue
+            if int(v.get("baseline_epoch", 0)) < min_epoch:
+                continue
+            if expected_count is not None and int(v.get("pickup_count", -1)) != expected_count:
+                continue
+            frames.append(v)
+
+        if not frames and expected_count is not None:
+            self.get_logger().warning(
+                f"Did not capture {num_frames} frames with exact count={expected_count}; retrying best-effort."
+            )
+            deadline = time.monotonic() + 8.0
+            while rclpy.ok() and time.monotonic() < deadline and len(frames) < max(3, num_frames // 2):
+                rclpy.spin_once(self, timeout_sec=0.05)
+                if self.verif_seq == last_seq or self.latest_verification is None:
+                    continue
+                last_seq = self.verif_seq
+                if (
+                    self.latest_verification.get("calibration_locked", False)
+                    and int(self.latest_verification.get("baseline_epoch", 0)) >= min_epoch
+                ):
+                    frames.append(self.latest_verification)
+
+        if not frames:
+            lv = self.latest_verification or {}
+            raise RuntimeError(f"No calibrated /workcell_verification frames received! min_epoch={min_epoch} verif_seq={self.verif_seq} last_epoch={lv.get('baseline_epoch')} last_cnt={lv.get('pickup_count')} last_calib={lv.get('calibration_locked')}")
+
+        det_frames = [f.get("remaining_objects", []) for f in frames]
+        objects = self._cluster_detections(det_frames) if any(det_frames) else []
+        bins_med = {}
+        for col in ("red", "green", "blue"):
+            cpx = [int(f.get("bins", {}).get(col, {}).get("changed_px", 0)) for f in frames]
+            occ = [bool(f.get("bins", {}).get(col, {}).get("occupied", False)) for f in frames]
+            slots = [int(f.get("bins", {}).get(col, {}).get("occupied_slots", 0)) for f in frames]
+            bins_med[col] = {
+                "changed_px": int(round(statistics.median(cpx))),
+                "occupied": bool(sum(1 for x in occ if x) >= max(1, len(occ) // 2 + 1)),
+                "occupied_slots": int(round(statistics.median(slots))),
+            }
+        return {
+            "frames": len(frames),
+            "baseline_ready": bool(frames[-1].get("baseline_ready", False)),
+            "objects": objects,
+            "bins": bins_med,
+        }
+
+    def scan_objects_from_vision(self, expected_count=None, num_frames: int = 6, timeout_sec: float = 20.0):
+        """Move arm clear of pickup zone + bins and return multi-frame median vision detections (no GT used)."""
+        snap = self.capture_verification_snapshot(
+            num_frames=num_frames, expected_count=expected_count, timeout_sec=timeout_sec, move_to_scan=True
+        )
+        targets = snap["objects"]
         self.get_logger().info(
-            f"Vision median locked {len(targets)} object(s) from {len(collected)} frames: "
+            f"Vision median locked {len(targets)} object(s) from {snap['frames']} frames: "
             + ", ".join(f"{t['name']}=({t['x']:.4f},{t['y']:.4f})" for t in targets)
         )
         return targets
+
+    def verify_delivery(self, color: str, attempted_xy, pre_bins: dict, pre_color_count: int, transit_aborted: bool = False):
+        """Closed-loop overhead vision verification using ZERO Gazebo ground truth."""
+        snap = self.capture_verification_snapshot(num_frames=5, expected_count=None, move_to_scan=True, min_epoch=self._active_baseline_epoch)
+        ax, ay = attempted_xy
+        same_color = [o for o in snap["objects"] if o["color"] == color]
+        post_color_count = len(same_color)
+
+        nearest = None
+        nearest_d = float("inf")
+        for o in same_color:
+            d = math.hypot(o["x"] - ax, o["y"] - ay)
+            if d < nearest_d:
+                nearest_d = d
+                nearest = o
+
+        still_near_pick = (nearest is not None and nearest_d <= 0.045)
+        count_not_decreased = (post_color_count >= pre_color_count)
+        pre_px = int(pre_bins.get(color, {}).get("changed_px", 0))
+        post_px = int(snap["bins"].get(color, {}).get("changed_px", 0))
+        delta_px = post_px - pre_px
+        bin_delta_ok = (delta_px >= self.bin_delta_thresh_px)
+
+        delivered = (not still_near_pick) and (not count_not_decreased) and bin_delta_ok
+        reason = "OK"
+        if not delivered:
+            if transit_aborted:
+                reason = "TRANSIT_DROP"
+            elif still_near_pick:
+                reason = "TRANSIT_DROP" if nearest_d >= 0.015 else "GRASP_MISS"
+            elif count_not_decreased:
+                reason = "TRANSIT_DROP"
+            else:
+                reason = "BIN_NOT_CONFIRMED"
+
+        retry_candidate = None
+        # Only retry if the attempted object is still near its pick spot OR same-color count did not drop.
+        # Prevents falsely grabbing a DIFFERENT same-color cylinder in multi-object rounds.
+        if not delivered and same_color and (still_near_pick or count_not_decreased):
+            cand = nearest if (nearest is not None) else same_color[0]
+            if not cand.get("likely_tipped", False):
+                retry_candidate = cand
+
+        return {
+            "delivered": bool(delivered),
+            "reason": reason,
+            "pre_bin_px": pre_px,
+            "post_bin_px": post_px,
+            "delta_px": delta_px,
+            "still_near_pick": bool(still_near_pick),
+            "nearest_dist_mm": round(nearest_d * 1000.0, 2) if nearest is not None else None,
+            "pre_color_count": pre_color_count,
+            "post_color_count": post_color_count,
+            "retry_candidate": retry_candidate,
+            "snapshot": snap,
+        }
 
     def teleport_and_populate(self, targets):
         active_names = {t.get("name", f"cylinder_{t['color']}") for t in targets}
@@ -1106,12 +1382,59 @@ class PickAndPlaceNode(Node):
         self._sleep_sim(0.4)
         self.populate_scene(targets)
 
-    def run_targets(self, targets, teleport_first: bool = False, use_vision: bool = None):
+    def _match_gt_model_for_eval(self, vt: dict, gt_snapshot: dict, used_gt=None):
+        best_name = None
+        best_d = 0.065
+        for gname, (gcol, gx, gy, gz) in gt_snapshot.items():
+            if used_gt is not None and gname in used_gt:
+                continue
+            if gcol != vt["color"]:
+                continue
+            d = math.hypot(vt["x"] - gx, vt["y"] - gy)
+            if d < best_d:
+                best_d = d
+                best_name = gname
+        return best_name
+
+    def _inject_pre_pick_nudge(self, gz_key: str, tx: float, ty: float, shift_m: float = 0.022):
+        """Shift the physical Gazebo cylinder laterally by 22 mm AFTER scan (for simulation fault evaluation)."""
+        r = math.hypot(tx, ty)
+        if r < 1e-4:
+            return False, (tx, ty)
+        lx, ly = -ty / r, tx / r
+        nx, ny = tx + shift_m * lx, ty + shift_m * ly
+        if not in_active_pickup_zone(nx, ny):
+            nx, ny = tx - shift_m * lx, ty - shift_m * ly
+        ok = set_gazebo_pose(self.world_name, gz_key, nx, ny, CYL_Z_CENTER)
+        self._sleep_sim(0.25)
+        self.get_logger().warning(
+            f"FAULT_INJECT pre_pick_nudge: shifted {gz_key} by {shift_m*1000:.1f} mm "
+            f"from ({tx:.4f}, {ty:.4f}) -> ({nx:.4f}, {ny:.4f}) (ok={ok})"
+        )
+        return ok, (nx, ny)
+
+    def run_targets(
+        self,
+        targets,
+        teleport_first: bool = False,
+        use_vision: bool = None,
+        verify_vision: bool = None,
+        max_retries: int = None,
+        inject_fault: str = None,
+        fault_pick_index: int = None,
+    ):
         if use_vision is None:
             use_vision = (self.perception == "vision")
+        if verify_vision is None:
+            verify_vision = self.verify_vision
+        if max_retries is None:
+            max_retries = self.max_retries
+        if inject_fault is None:
+            inject_fault = self.inject_fault
+        if fault_pick_index is None:
+            fault_pick_index = self.fault_pick_index
 
         if teleport_first:
-            # Stage cylinders in Gazebo (and park secondary _2 cylinders) ONLY — never feed poses into planning in vision mode
             active_names = {t.get("name", f"cylinder_{t['color']}") for t in targets}
             for t in targets:
                 cname = t.get("name", f"cylinder_{t['color']}")
@@ -1122,12 +1445,13 @@ class PickAndPlaceNode(Node):
                 for pname, px, py, pz in PARKED_SECONDARY:
                     if pname not in active_names:
                         set_gazebo_pose(self.world_name, pname, px, py, pz)
-            self._sleep_sim(0.4)
+            self._sleep_sim(0.45)
 
-        eval_map = {}
+        t_round_w0 = time.monotonic()
+        t_round_s0 = self._now_sim()
+
         if use_vision:
             expected_n = len(targets) if targets else None
-            # Read-only GT snapshot BEFORE motion solely for localization error & in_bin evaluation
             gt_snapshot = {}
             for col_gt, name_gt in ALL_CYL_MODELS:
                 if name_gt in self.gz_poses:
@@ -1135,21 +1459,25 @@ class PickAndPlaceNode(Node):
                     if math.hypot(gx, gy) >= 0.115 and abs(math.degrees(math.atan2(gy, gx))) <= 55.0:
                         gt_snapshot[name_gt] = (col_gt, gx, gy, gz)
 
-            ordered_targets = self.scan_objects_from_vision(expected_count=expected_n)
+            self.move_to_scan_pose()
+            self._sleep_sim(0.55)
+            _, base_epoch = self.reset_bin_baseline()
+            self._sleep_sim(0.35)
+            init_snap = self.capture_verification_snapshot(
+                num_frames=5, expected_count=expected_n, move_to_scan=False, min_epoch=base_epoch
+            )
+            self.get_logger().info(
+                f"Initial baseline snapshot (epoch={base_epoch}): bins="
+                + ", ".join(f"{c}={init_snap['bins'][c]['changed_px']}px" for c in ("red", "green", "blue"))
+            )
+            ordered_targets = list(init_snap["objects"])
+            cur_bins = dict(init_snap["bins"])
             self.populate_scene(ordered_targets)
 
-            # Match each vision target to nearest unused same-color GT model strictly for post-hoc evaluation metrics
+            eval_map = {}
             used_gt = set()
             for vt in ordered_targets:
-                best_name = None
-                best_d = 0.045
-                for gname, (gcol, gx, gy, gz) in gt_snapshot.items():
-                    if gname in used_gt or gcol != vt["color"]:
-                        continue
-                    d = math.hypot(vt["x"] - gx, vt["y"] - gy)
-                    if d < best_d:
-                        best_d = d
-                        best_name = gname
+                best_name = self._match_gt_model_for_eval(vt, gt_snapshot, used_gt=used_gt)
                 if best_name is not None:
                     used_gt.add(best_name)
                     _, gx, gy, gz = gt_snapshot[best_name]
@@ -1165,13 +1493,226 @@ class PickAndPlaceNode(Node):
                     self.get_logger().info(
                         f"Vision eval {vt['name']} <-> {best_name}: raw_err={raw_err_mm:.2f} mm, parallax_err={par_err_mm:.2f} mm"
                     )
-        else:
-            ordered_targets = sorted(
-                targets,
-                key=lambda item: math.hypot(float(item["x"]), float(item["y"])),
-            )
-            self.populate_scene(ordered_targets)
 
+            color_totals = {}
+            for t in ordered_targets:
+                color_totals[t["color"]] = color_totals.get(t["color"], 0) + 1
+            color_placed = {}
+            remaining_by_color = dict(color_totals)
+            summary = []
+
+            for pick_idx, orig_t in enumerate(ordered_targets):
+                color = orig_t["color"]
+                orig_name = orig_t["name"]
+                slot_idx = color_placed.get(color, 0)
+                slot_total = color_totals[color]
+                bx_c, by_c = self.BINS[color]
+                if slot_total > 1:
+                    offsets = [(-0.015, -0.015), (0.015, 0.015)]
+                    dx_off, dy_off = offsets[min(slot_idx, len(offsets) - 1)]
+                    bx_slot, by_slot = bx_c + dx_off, by_c + dy_off
+                else:
+                    bx_slot, by_slot = bx_c, by_c
+
+                ev = eval_map.get(orig_name)
+                gz_key = ev["gt_name"] if ev else f"cylinder_{color}"
+
+                cur_t = dict(orig_t)
+                attempts_log = []
+                final_st = None
+                final_timings = {}
+                final_failure = None
+                recovery_reasons = []
+                reloc_err_mm = None
+                fault_applied = False
+                fault_detected = False
+                pick_wall_0 = time.monotonic()
+                pick_sim_0 = self._now_sim()
+                base_attempt_wall = 0.0
+                pre_color_count = remaining_by_color.get(color, 1)
+
+                for attempt in range(max_retries + 1):
+                    do_slip = (inject_fault == "grasp_slip" and pick_idx == fault_pick_index and attempt == 0)
+                    do_nudge = (inject_fault == "pre_pick_nudge" and pick_idx == fault_pick_index and attempt == 0)
+                    if do_slip or do_nudge:
+                        fault_applied = True
+                    if do_nudge:
+                        self._inject_pre_pick_nudge(gz_key, float(cur_t["x"]), float(cur_t["y"]), shift_m=0.022)
+
+                    if attempt > 0:
+                        gz_cur = self.gz_poses.get(gz_key)
+                        if gz_cur is not None:
+                            reloc_err_mm = math.hypot(cur_t["x"] - gz_cur[0], cur_t["y"] - gz_cur[1]) * 1000.0
+                            self.get_logger().info(
+                                f"Retry {attempt} re-localized {orig_name} ({gz_key}) at ({cur_t['x']:.4f},{cur_t['y']:.4f}) "
+                                f"vs GT ({gz_cur[0]:.4f},{gz_cur[1]:.4f}) -> reloc_err={reloc_err_mm:.2f} mm"
+                            )
+
+                    self.get_logger().info(
+                        f"=== Sorting {color} ({orig_name}, attempt={attempt + 1}/{max_retries + 1}, "
+                        f"r={math.hypot(cur_t['x'], cur_t['y']):.3f}m, slot={slot_idx + 1}/{slot_total}) "
+                        f"at ({cur_t['x']:.3f}, {cur_t['y']:.3f}, {cur_t['z']:.3f}) ==="
+                    )
+                    t_att_0 = time.monotonic()
+                    st, timings, failure_kind = self.run_cycle(
+                        cur_t,
+                        bin_slot_idx=slot_idx,
+                        bin_slot_total=slot_total,
+                        simulate_slip=do_slip,
+                        return_to_scan_on_abort=True,
+                        is_vision_mode=True,
+                    )
+                    self._sleep_sim(self.sp["post_cycle_settle"])
+                    att_wall = time.monotonic() - t_att_0
+                    if attempt == 0:
+                        base_attempt_wall = att_wall
+
+                    final_st = st
+                    final_timings = timings
+                    final_failure = failure_kind
+
+                    gzp = self.gz_poses.get(gz_key)
+                    gt_in_bin = False
+                    if gzp is not None:
+                        gt_in_bin = (
+                            abs(gzp[0] - bx_c) <= 0.032
+                            and abs(gzp[1] - by_c) <= 0.032
+                            and 0.028 <= gzp[2] < 0.090
+                        )
+
+                    if not verify_vision:
+                        attempts_log.append({
+                            "attempt": attempt + 1,
+                            "reason": "OPEN_LOOP",
+                            "verif_delivered": None,
+                            "gt_in_bin": gt_in_bin,
+                            "pre_bin_px": None,
+                            "post_bin_px": None,
+                            "delta_px": None,
+                            "att_wall_s": round(att_wall, 2),
+                        })
+                        if all(st.values()):
+                            color_placed[color] = slot_idx + 1
+                            remaining_by_color[color] = max(0, pre_color_count - 1)
+                        break
+
+                    transit_aborted = (st["lift"] and not st["transit"])
+                    verif = self.verify_delivery(
+                        color=color,
+                        attempted_xy=(float(cur_t["x"]), float(cur_t["y"])),
+                        pre_bins=cur_bins,
+                        pre_color_count=pre_color_count,
+                        transit_aborted=transit_aborted,
+                    )
+                    self.get_logger().info(
+                        f"VERIFY {orig_name} attempt={attempt + 1}: delivered={verif['delivered']} "
+                        f"reason={verif['reason']} bin_px={verif['pre_bin_px']}->{verif['post_bin_px']} "
+                        f"(delta={verif['delta_px']:+d}) cnt={verif['pre_color_count']}->{verif['post_color_count']} "
+                        f"| GT_in_bin={gt_in_bin}"
+                    )
+                    attempts_log.append({
+                        "attempt": attempt + 1,
+                        "reason": verif["reason"],
+                        "verif_delivered": bool(verif["delivered"]),
+                        "gt_in_bin": bool(gt_in_bin),
+                        "pre_bin_px": verif["pre_bin_px"],
+                        "post_bin_px": verif["post_bin_px"],
+                        "delta_px": verif["delta_px"],
+                        "att_wall_s": round(att_wall, 2),
+                    })
+
+                    cur_bins = dict(verif["snapshot"]["bins"])
+                    if verif["delivered"]:
+                        color_placed[color] = slot_idx + 1
+                        remaining_by_color[color] = max(0, verif["post_color_count"])
+                        self.populate_scene(verif["snapshot"]["objects"])
+                        break
+
+                    if attempt == 0 and fault_applied:
+                        fault_detected = True
+
+                    self.populate_scene(verif["snapshot"]["objects"])
+                    cand = verif["retry_candidate"]
+                    if attempt < max_retries and cand is not None:
+                        recovery_reasons.append(verif["reason"])
+                        self.get_logger().warning(
+                            f"RECOVERY_TRIGGERED {orig_name}: reason={verif['reason']} -> "
+                            f"retrying from fresh vision ({cand['x']:.4f}, {cand['y']:.4f}) "
+                            f"(retry {attempt + 1}/{max_retries})"
+                        )
+                        cur_t = dict(cand)
+                        pre_color_count = verif["post_color_count"]
+                    else:
+                        if cand is None and verif["post_color_count"] > 0:
+                            recovery_reasons.append(f"{verif['reason']}_TIPPED_OR_NO_CAND")
+                        else:
+                            recovery_reasons.append(verif["reason"])
+                        if (not verif["still_near_pick"]) and (verif["post_color_count"] < verif["pre_color_count"]):
+                            color_placed[color] = slot_idx + 1
+                        remaining_by_color[color] = verif["post_color_count"]
+                        break
+
+                c_wall = time.monotonic() - pick_wall_0
+                c_sim = max(0.0, self._now_sim() - pick_sim_0)
+                gzp = self.gz_poses.get(gz_key)
+                in_bin = False
+                err_mm = None
+                if gzp is not None:
+                    in_bin = (
+                        abs(gzp[0] - bx_c) <= 0.032
+                        and abs(gzp[1] - by_c) <= 0.032
+                        and 0.028 <= gzp[2] < 0.090
+                    )
+                    err_mm = math.hypot(gzp[0] - bx_slot, gzp[1] - by_slot) * 1000.0
+                    self.get_logger().info(
+                        f"Gazebo pose {orig_name} ({gz_key}): ({gzp[0]:.4f}, {gzp[1]:.4f}, {gzp[2]:.4f}) "
+                        f"target=({bx_slot:.3f}, {by_slot:.3f}) err={err_mm:.2f} mm in_bin={in_bin}"
+                    )
+
+                all_stages_ok = all(final_st.values()) if final_st else False
+                status = "SUCCESS" if in_bin else (final_failure or "GRIP_OR_EXEC_FAIL")
+                summary.append({
+                    "color": color,
+                    "name": orig_name,
+                    "x": float(orig_t["x"]),
+                    "y": float(orig_t["y"]),
+                    "ok": all_stages_ok,
+                    "in_bin": in_bin,
+                    "status": status,
+                    "stages": final_st,
+                    "timings": final_timings,
+                    "gz_pose": gzp,
+                    "bin": (bx_c, by_c),
+                    "target_slot": (bx_slot, by_slot),
+                    "err_mm": err_mm,
+                    "vision_eval": ev,
+                    "raw_homography_x": orig_t.get("raw_homography_x"),
+                    "raw_homography_y": orig_t.get("raw_homography_y"),
+                    "cycle_wall_s": c_wall,
+                    "cycle_sim_s": c_sim,
+                    "attempts": len(attempts_log),
+                    "attempts_log": attempts_log,
+                    "recovery_triggered": bool(len(attempts_log) > 1),
+                    "recovery_reasons": recovery_reasons,
+                    "reloc_err_mm": reloc_err_mm,
+                    "recovery_overhead_s": max(0.0, c_wall - base_attempt_wall),
+                    "fault_applied": fault_applied,
+                    "fault_detected": fault_detected,
+                })
+                self.get_logger().info(
+                    f"Result {color} ({orig_name}): status={status}, attempts={len(attempts_log)}, "
+                    f"in_bin={in_bin}, wall={c_wall:.2f}s, sim={c_sim:.2f}s"
+                )
+
+            round_wall = time.monotonic() - t_round_w0
+            round_sim = max(0.0, self._now_sim() - t_round_s0)
+            return summary, round_wall, round_sim
+
+        ordered_targets = sorted(
+            targets,
+            key=lambda item: math.hypot(float(item["x"]), float(item["y"])),
+        )
+        self.populate_scene(ordered_targets)
         self.move_joints(self.READY_JOINTS)
 
         color_totals = {}
@@ -1179,8 +1720,6 @@ class PickAndPlaceNode(Node):
             color_totals[t["color"]] = color_totals.get(t["color"], 0) + 1
         color_seen = {}
 
-        t_round_w0 = time.monotonic()
-        t_round_s0 = self._now_sim()
         summary = []
         for t in ordered_targets:
             color = t["color"]
@@ -1207,9 +1746,7 @@ class PickAndPlaceNode(Node):
             c_wall = time.monotonic() - t_c_w0
             c_sim = max(0.0, self._now_sim() - t_c_s0)
 
-            ev = eval_map.get(cname)
-            gz_key = ev["gt_name"] if ev else cname
-            gzp = self.gz_poses.get(gz_key)
+            gzp = self.gz_poses.get(cname)
             in_bin = False
             err_mm = None
             if gzp is not None:
@@ -1240,11 +1777,19 @@ class PickAndPlaceNode(Node):
                 "bin": (bx_c, by_c),
                 "target_slot": (bx_slot, by_slot),
                 "err_mm": err_mm,
-                "vision_eval": ev,
-                "raw_homography_x": t.get("raw_homography_x"),
-                "raw_homography_y": t.get("raw_homography_y"),
+                "vision_eval": None,
+                "raw_homography_x": None,
+                "raw_homography_y": None,
                 "cycle_wall_s": c_wall,
                 "cycle_sim_s": c_sim,
+                "attempts": 1,
+                "attempts_log": [],
+                "recovery_triggered": False,
+                "recovery_reasons": [],
+                "reloc_err_mm": None,
+                "recovery_overhead_s": 0.0,
+                "fault_applied": False,
+                "fault_detected": False,
             })
             self.get_logger().info(
                 f"Result {color} ({cname}): status={status}, wall={c_wall:.2f}s, sim={c_sim:.2f}s, stages={st}"
@@ -1416,6 +1961,11 @@ def parse_cli_args():
     parser.add_argument("--rounds", type=int, default=None)
     parser.add_argument("--count", type=int, choices=[3, 6], default=None)
     parser.add_argument("--perception", choices=["ground_truth", "vision"], default=None)
+    parser.add_argument("--verify-vision", dest="verify_vision", action="store_true", default=None)
+    parser.add_argument("--no-verify-vision", dest="verify_vision", action="store_false")
+    parser.add_argument("--max-retries", type=int, default=None)
+    parser.add_argument("--inject-fault", choices=["none", "grasp_slip", "pre_pick_nudge"], default=None)
+    parser.add_argument("--fault-pick-index", type=int, default=None)
     parser.add_argument("--grid-world", action="store_true")
     args, _ = parser.parse_known_args()
     return args
@@ -1430,6 +1980,10 @@ def main(args=None):
         cli_rounds=cli.rounds,
         cli_count=cli.count,
         cli_perception=cli.perception,
+        cli_verify_vision=cli.verify_vision,
+        cli_max_retries=cli.max_retries,
+        cli_inject_fault=cli.inject_fault,
+        cli_fault_pick_index=cli.fault_pick_index,
         grid_world=cli.grid_world,
     )
     try:

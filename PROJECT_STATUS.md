@@ -45,6 +45,11 @@ Detected on `yash@yash-QEMU-Virtual-Machine` (`192.168.64.5`):
   - **Camera-Agnostic Detector (`vision_detector_node.py`)**: Configurable `image_topic`/`camera_info_topic`, OpenCV `ArucoDetector` w/ fallback, locked planar homography `H` + `solvePnP` 3D ray-plane intersection at `z_eff = 0.044 m` (`C_w=(0.0742, 0.1788, 0.8601) m, mean_reproj=0.783 px`), pickup-zone masked HSV segmentation (`config/hsv_thresholds.yaml`), publishes `/detected_objects` JSON and `/overhead_camera/debug_image`.
   - **Vision-Guided Pick-and-Place (`--perception vision`)**: Non-occluding `SCAN_JOINTS` (`[-1.48, -0.30, 0.40, -1.20, 0.40]`), multi-frame median clustering, ascending-`r` sorting, zero GT fed into planning (Gazebo poses read-only for evaluation). Keeps `--perception ground_truth` default.
   - **Benchmark (`reports/phase2_vision/`, `N=21`)**: `21/21 (100.0%)` detected; raw homography `9.05 ± 3.08 mm` (max `14.23`) vs. parallax-corrected **`0.23 ± 0.10 mm` (max `0.47`, `39.8×` reduction)**; vision-guided sorting **`14/15 (93.3%)`** 3-cyl random + **`6/6 (100.0%)`** 6-cyl simultaneous = **`20/21 (95.2%)`**.
+  - **Priority 2 Closed-Loop Self-Recovery (`feat/phase2-vision`)**:
+    * Unobstructed right-wing `SCAN_JOINTS` (`[1.55, -0.30, 0.40, -1.20, 0.40]`, `-Y` side) leaves pickup zone, all 3 left-wing bins, parked cylinders, and all 4 ArUco markers 100% clear (`0 px` empty-bin baseline noise).
+    * Empty-bin baseline differencing (`bin_diff_thresh=16.0`, `bin_occupied_px_thresh=220`, `bin_delta_thresh_px=220`, `bin_slot_px=1200`) + `/arm_vision/reset_bin_baseline` (`baseline_epoch`) + `/workcell_verification` JSON + `likely_tipped` (`aspect>2.25` or `area>2050 px`).
+    * Two-tier OMPL transit fallback (`5.0s/10` -> `7.5s/15` -> `READY_JOINTS` carry waypoint -> clean detach/remove & return to `SCAN_JOINTS`) + closed-loop auto-retry (`--verify-vision` default, `--no-verify-vision`, `--max-retries 2`, `--inject-fault {none,grasp_slip,pre_pick_nudge}`).
+    * Verified (`reports/phase2_vision/`): Nominal **`21/21 (100.0%)`** (`15/15` 3-cyl `4.23±2.08 mm` + `6/6` 6-cyl `3.68±1.57 mm`, incl. 1 real un-injected `GRASP_MISS` auto-recovery @ `0.16 mm` reloc error); Fault-Injection (`N=12`: 6 `grasp_slip` + 6 `pre_pick_nudge` 22 mm): Open-Loop **`0/12 (0.0%)`** vs. Closed-Loop **`12/12 (100.0%)`** (`12/12` detected, `0.19±0.10 mm` reloc error, `52.12±5.80 s` recovery overhead); Verifier Confusion Matrix **`TP=33, TN=13, FP=0, FN=0`** (**`46/46 = 100.0%`**).
 
 ## Milestone Tracker
 | Milestone | Scope | Status |
@@ -53,5 +58,5 @@ Detected on `yash@yash-QEMU-Virtual-Machine` (`192.168.64.5`):
 | **Milestone 2** | MoveIt 2 5-DOF configuration (`arm_moveit_config`, SRDF, `pick_ik`, OMPL + Pilz, `ros2_control`) | **DONE** (5/5 OMPL & 5/5 Pilz `LIN` verified headless; interactive RViz marker test ready for GUI) |
 | **Milestone 3** | Gazebo (`gz sim 10.5.0`) staged pick-and-place simulation & `ros2_control` | **DONE** (Option 2 expanded workcell: `453.6 cm²` [`15.37×`], `48/48 = 100%` across grid/random/6-cyl, `47.97s` standard) |
 | **Milestone 4** | ESP32 hardware bridge & joint-to-servo calibration | **PENDING** |
-| **Milestone 5** | Overhead camera homography & colored cylinder pose detection | **DONE** (`feat/phase2-vision`, sim: `0.23±0.10 mm`, `20/21` sorted) |
+| **Milestone 5** | Overhead camera homography & colored cylinder pose detection | **DONE** (`feat/phase2-vision`, Priority 1+2 sim: `0.23±0.10 mm`, nominal `21/21`, faults `0/12→12/12`, verifier `46/46`) |
 | **Milestone 6** | Full end-to-end integration (Camera → MoveIt 2 → ESP32/Gazebo sorting) | **PENDING** |

@@ -1,37 +1,37 @@
 # Session Handoff (`arm_v2_ws`)
 
 ## Last Updated
-2026-12-22 22:10 IST
+2026-12-23 17:45 IST
 
 ## Current Milestone
-**Milestone 5 (Priority 1): Overhead Vision Localization & Vision-Guided Pick-and-Place — DONE on branch `feat/phase2-vision`** (`main` and tag `v1.0-phase1-sim` remain untouched).
+**Milestone 5 (Priority 2): Two-Tier Transit Recovery, Closed-Loop Overhead Vision Verification & Fault-Injection Self-Recovery — DONE on branch `feat/phase2-vision`** (`main` @ `e5c8913` and tag `v1.0-phase1-sim` remain untouched).
 
 ## Last Commit
 Pending commit on `feat/phase2-vision` (see `git log -1`).
 
 ## Files Changed
-- `src/arm_vision/` (new `ament_python` package) — `config/workcell_aruco_layout.yaml`, `config/hsv_thresholds.yaml`, `arm_vision/vision_detector_node.py`, `launch/vision.launch.py`, `package.xml`, `setup.py`, `setup.cfg`, `resource/arm_vision`
-- `src/arm_pick_place/scripts/generate_workcell_mat.py` & `src/arm_pick_place/materials/textures/workcell_mat.png` — Exact ISO A2 (`2100×2970 px`) mat with 4 `DICT_4X4_50` ArUco corner markers + 10 cm calibration scale bar
-- `src/arm_pick_place/worlds/pick_place_world.sdf` & `src/arm_pick_place/worlds/benchmark_grid_world.sdf` — Resized baseplate to ISO A2 (`0.420 × 0.594 × 0.010 m`, center `(0.075, 0.027, 0.005)`), added `gz-sim-sensors-system` (`ogre2`) & static `overhead_camera` (`1280×720`, `hfov=1.12`, `15 Hz`, pose `(0.075, 0.180, 0.860)`), parked `_2` cylinders inside A2 bounds
-- `src/arm_pick_place/launch/sim_moveit.launch.py` — Added `enable_camera:=true` (`--headless-rendering`), `launch_vision:=false`, and bridged `/overhead_camera/image_raw` + `/overhead_camera/camera_info`
-- `src/arm_pick_place/scripts/pick_and_place_node.py` — Added A2 baseplate constants, `--perception {ground_truth,vision}` (`ground_truth` default), non-occluding `SCAN_JOINTS` (`[-1.48, -0.30, 0.40, -1.20, 0.40]`) + checked `move_to_scan_pose()` retry helper, multi-frame median `scan_objects_from_vision()`, read-only GT evaluation
-- `src/arm_pick_place/scripts/phase2_vision_benchmark.py` — Automated `5×3 + 1×6` headless vision benchmark & plot/report generator
-- `reports/phase2_vision/` — `workcell_mat_A2_1to1.pdf` (`420.00 × 594.00 mm`), `raw_camera_frame.png`, `debug_overlay.png`, `vision_benchmark.csv` (`21` rows), `vision_error_comparison.png`, `phase2_vision_summary.md`
-- `PROJECT_STATUS.md`, `HANDOFF.md` — Updated with Milestone 5 architecture & verified results
+- `src/arm_vision/arm_vision/vision_detector_node.py` — Added `z=0.015..0.055 m` bin inner-cavity ROIs, combined BGR/Lab empty-bin baseline differencing (`bin_diff_thresh=16.0`, `bin_occupied_px_thresh=220`, `bin_slot_px=1200`), `/arm_vision/reset_bin_baseline` (`std_srvs/srv/Trigger` returning `baseline_epoch`), `/workcell_verification` JSON publisher, calibrated `likely_tipped` heuristic (`aspect>2.25` or `area>2050 px`), ArUco `ID` + dark-pill bin debug annotations
+- `src/arm_vision/package.xml`, `src/arm_vision/config/hsv_thresholds.yaml`, `src/arm_vision/launch/vision.launch.py` — Added `std_srvs` dep, widened `max_aspect_ratio` to `3.2` for tipped detection, exposed `verification_topic` & `baseline_service`
+- `src/arm_pick_place/scripts/pick_and_place_node.py` — Fixed `SCAN_JOINTS` to `[1.55, -0.30, 0.40, -1.20, 0.40]` (`-Y` right wing clearing both pickup zone and all 3 bins), added `execute_transit()` two-tier OMPL fallback + clean `remove_attached_cylinder()` on abort, closed-loop `verify_delivery()` (`baseline_epoch`-safe, `bin_delta_thresh_px=220`, same-color `retry_candidate` guard), `--verify-vision` / `--no-verify-vision` / `--max-retries` / `--inject-fault {none,grasp_slip,pre_pick_nudge}` / `--fault-pick-index`
+- `src/arm_pick_place/scripts/phase2_recovery_benchmark.py` — Automated Experiment 1 (nominal `5×3 + 1×6`) & Experiment 2 (`12` Open-Loop vs. Closed-Loop fault-injection trials) benchmark & IEEE plot/report generator
+- `reports/phase2_vision/` — `closed_loop_nominal_benchmark.csv` (`21` rows), `fault_injection_benchmark.csv` (`24` rows), `closed_loop_recovery_results.png`, `debug_overlay_verified.png`, `phase2_recovery_summary.md`
+- `PROJECT_STATUS.md`, `HANDOFF.md` — Updated with Priority 2 verified results
 
 ## Verified Behavior
-- `colcon build --packages-select arm_description arm_moveit_config arm_pick_place arm_vision` passed cleanly (`0.86s`) using `/opt/ros/lyrical` underlay only (`0` matches for `robot_ws`).
-- **ArUco Calibration**: `LOCKED (4/4 IDs): C_w=(0.0742, 0.1788, 0.8601) m, mean_reproj=0.783 px`; camera `y=+0.180 m, z=0.860 m` clears `bin_blue` wall parallax off ArUco `ID 3`.
-- **Printable PDF**: `reports/phase2_vision/workcell_mat_A2_1to1.pdf` verified at `1190.55 × 1683.78 pt` = exact `420.00 × 594.00 mm` ISO A2 (1 page, `30731 bytes`).
-- **Detection & False Positives**: `21/21 (100.0%)` staged cylinders detected across 5×3 + 1×6 rounds after fixing self-colliding `SCAN_JOINTS` (`link_1`–`link_5` FCL contact); zero false positives from mat, bins, arm, or parked cylinders.
-- **Localization Accuracy (`N=21`)**: Raw planar homography (`z=0.010 m`) `9.05 ± 3.08 mm` (min `4.36`, max `14.23`) vs. 3D ray-plane parallax-corrected (`z_eff=0.044 m`) **`0.23 ± 0.10 mm`** (min `0.09`, max `0.47`) — **`39.8×` reduction**.
-- **Vision-Guided Sorting (`--perception vision`, `fast` mode)**: `3cyl_random` **`14/15 (93.3%)`** (`4.11 ± 1.25 mm`, max `5.73`), `6cyl_random` **`6/6 (100.0%)`** (`9.27 ± 5.95 mm`, max `20.05` vs `±15 mm` slot targets), combined **`20/21 (95.2%)`**.
-- Visually inspected `raw_camera_frame.png`, `debug_overlay.png`, and `vision_error_comparison.png`.
+- `colcon build --packages-select arm_description arm_moveit_config arm_pick_place arm_vision` passed cleanly (`/opt/ros/lyrical` underlay only; `0` matches for `robot_ws`).
+- **Unobstructed Scan Pose & Empty-Bin Calibration**: `SCAN_JOINTS=[1.55, -0.30, 0.40, -1.20, 0.40]` leaves pickup zone, all 3 bins, parked cylinders, and all 4 ArUco markers 100% clear (`0 px` empty baseline vs. `1190–1335 px` 1 cyl vs. `2321 px` 2 cyls; far-corner upright `area=1805 px, aspect=2.05` vs. tipped `area=2304.5 px, aspect=2.60`).
+- **Experiment 1 — Nominal Closed-Loop (`N=21`)**: `3cyl_random` **`15/15 (100.0%)`** (`4.23±2.08 mm` bin error, `0` retries), `6cyl_random` **`6/6 (100.0%)`** (`3.68±1.57 mm` bin error, `1` real un-injected `GRASP_MISS` on `vision_green_1` auto-recovered in 2 attempts @ `0.16 mm` reloc error), combined **`21/21 (100.0%)`** (vs. `20/21 = 95.2%` open-loop prior).
+- **Experiment 2 — Open-Loop vs. Closed-Loop Fault-Injection (`N=12` faults)**:
+  - `grasp_slip` (`N=6`): Open-Loop **`0/6 (0.0%)`** vs. Closed-Loop **`6/6 (100.0%)`** (`6/6` detected)
+  - `pre_pick_nudge` (`22 mm`, `N=6`): Open-Loop **`0/6 (0.0%)`** vs. Closed-Loop **`6/6 (100.0%)`** (`6/6` detected)
+  - Combined: **`0/12 (0.0%)`** → **`12/12 (100.0%)`**; retry re-localization error **`0.19±0.10 mm`** (max `0.44 mm`); recovery overhead **`52.12±5.80 s`** wall-clock per recovered pick.
+- **Vision Verifier Accuracy vs. Gazebo GT**: `TP=33, TN=13, FP=0, FN=0` → **`46/46 (100.0%)`** across all nominal and closed-loop fault verification steps.
 
 ## Known Issues / Blockers
-- One non-vision transit failure (`pick_id 5`, `3cyl_random` Round 2 `red` at `(0.2225, -0.0912)`): localized to `0.26 mm` and completed `pre_grasp`–`lift`, then hit OMPL `PLAN_FAIL` during `transit` (`landed_z=0.0400 m`).
-- `feat/phase2-vision` has NOT been merged into `main` (per Milestone 5 instructions, keeping `main` and `v1.0-phase1-sim` untouched).
+- Round 5 → 6-cylinder transition reset the baseline ~0.35 s after `set_gazebo_pose` while software-rendered frames lagged slightly (non-zero initial diffs `999/1456/1245 px`), though all 6/6 deliveries still produced positive `delta_px` (`+284` to `+1207 px`) and `46/46 (100%)` agreement. For real hardware/future runs, wait 1–2 frames after teleport/scene reset before calling `/arm_vision/reset_bin_baseline`.
+- `feat/phase2-vision` remains unmerged on purpose (`main` @ `e5c8913` and `v1.0-phase1-sim` untouched).
 
 ## Exact Next Step
-1. Review/merge `feat/phase2-vision` into `main` when ready, and proceed to **Milestone 4**: implement `hardware_mode:=esp32` `ros2_control` / serial bridge and calibrate real MG996R/SG90 servo pulse mappings with `speed_profile:=safe`.
-2. Print `reports/phase2_vision/workcell_mat_A2_1to1.pdf` at 100% scale (verify 10 cm scale bar), mount a real USB webcam, and pass its `image_topic`/`camera_info_topic` into `arm_vision/launch/vision.launch.py`.
+1. Review/merge `feat/phase2-vision` into `main` when ready.
+2. Proceed to **Milestone 4**: implement `hardware_mode:=esp32` `ros2_control` / serial bridge and calibrate real MG996R/SG90 servo pulse mappings with `speed_profile:=safe`.
+3. Print `reports/phase2_vision/workcell_mat_A2_1to1.pdf` at 100% scale (verify 10 cm scale bar), mount USB webcam, and pass `image_topic`/`camera_info_topic` into `arm_vision/launch/vision.launch.py`.

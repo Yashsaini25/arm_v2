@@ -20,4 +20,4 @@ filtering:
   min_area_px: 220
   max_area_px: 4000
   min_circularity_or_fill: 0.35
-  max_aspect_ratio: 2.2
+  max_aspect_ratio: 3.2
